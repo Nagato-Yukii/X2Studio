@@ -1,0 +1,16 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "x2studio-rl"
+version = "0.1.0"
+description = "Isaac Lab v3.1.0 RL training package for AgiBot X2 Ultra."
+requires-python = ">=3.12"
+
+[project.entry-points."isaaclab.tasks"]
+x2studio_rl = "x2studio_rl.tasks"
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["x2studio_rl*"]

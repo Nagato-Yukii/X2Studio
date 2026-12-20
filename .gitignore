@@ -1,0 +1,31 @@
+# Python / build artifacts
+**/__pycache__/
+*.py[cod]
+*.pyo
+*.egg-info/
+.pytest_cache/
+.venv/
+build/
+dist/
+
+# Training logs & outputs
+logs/
+outputs/
+wandb/
+
+# Local experiment sandbox (keep README tracked)
+train/rl/experiments/*
+!train/rl/experiments/README.md
+
+# Large temporary artifacts (curated ONNX/YAML bundles belong in models/)
+*.pt
+*.pth
+*.ckpt
+*.mp4
+*.mcap
+*.bag
+
+# OS / editor
+.DS_Store
+.vscode/
+.idea/
