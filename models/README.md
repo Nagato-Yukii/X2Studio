@@ -1,14 +1,13 @@
 # `models/`
 
-Curated, winning policy bundles promoted after training & verification.
+Curated, winning standalone ONNX policy bundles promoted after training and Sim2Sim verification.
 
-## Recommended Bundle Layout
+## Bundle Layout
 
 ```text
-models/<task>/<variant>_<date>/
-├── model.onnx         # Exported inference graph
-├── deploy_cfg.yaml    # Obs/action scales, joint names, Kp/Kd, history length, spec_version
-└── metadata.yaml      # Git commit, IsaacLab version (v3.1.0), algorithm (PPO/SAC), metrics
+models/<task>/
+├── policy.onnx           # Standalone inline-weights ONNX graph (opset 17, no .data sidecar)
+└── deploy_manifest.yaml  # Exact obs/action layout, Newton entity joint order, PD gains, scales, SHA-256
 ```
 
-Raw training checkpoints (`*.pt`, `*.pth`, `*.ckpt`) are ignored by `.gitignore` and should stay in local `logs/` / `outputs/`. Consider Git LFS or GitHub Releases if ONNX bundles grow large.
+Raw training checkpoints (`*.pt`, `*.pth`, `*.ckpt`) are excluded by `.gitignore` and kept in local `logs/` / `outputs/`.

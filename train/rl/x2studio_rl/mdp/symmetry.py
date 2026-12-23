@@ -1,9 +1,9 @@
-"""Sagittal left-right symmetry augmentation for X2 Ultra 23-DoF `X2-Flat-Omni-v0` (MDP2).
+"""Sagittal left-right symmetry augmentation for 23-DoF X2 Ultra locomotion (`X2-Walk-v0`).
 
-Compatible with Isaac Lab v3.1.0 `RslRlSymmetryCfg` for both PPO and native FlashSAC.
-Note: `mdp2.Entity.joints(*patterns)` always selects joints in *entity order*
-(`env.scene["robot"].joint_names`), so the mirror permutation is built dynamically
-from the robot's actual entity order (never assumed to match MuJoCo order).
+Supports all four observation groups (`policy` 390, `critic` 415, `hand_pull_priv` 11,
+`task_meta` 4) and 23-DoF actions. The joint mirror permutation is derived dynamically from
+``env.scene["robot"].joint_names`` because MDP2 ``Entity.joints(*patterns)`` preserves entity
+order rather than YAML order.
 """
 
 from __future__ import annotations
@@ -15,7 +15,7 @@ from tensordict import TensorDict
 
 from x2studio_rl.assets import POLICY_JOINT_NAMES
 
-# Term-stacked observation layouts (history_length = 5, oldest-first within each term).
+# Term-stacked history layouts (history_length = 5, oldest-first within each term).
 # policy (78 * 5 = 390):
 #   base_ang_vel(3x5), projected_gravity(3x5), velocity_commands(3x5),
 #   joint_pos_rel(23x5), joint_vel_rel(23x5), last_action(23x5)
@@ -37,12 +37,19 @@ _POLICY_LAYOUT: tuple[tuple[str, int], ...] = (
     ("last_action", 23),
 )
 _CRITIC_LAYOUT: tuple[tuple[str, int], ...] = (("base_lin_vel", 3),) + _POLICY_LAYOUT + (("feet_height", 2),)
-_GROUP_LAYOUTS: dict[str, tuple[tuple[str, int], ...]] = {
+_HISTORY_GROUP_LAYOUTS: dict[str, tuple[tuple[str, int], ...]] = {
     "policy": _POLICY_LAYOUT,
     "critic": _CRITIC_LAYOUT,
 }
 
-# Pitch/knee/elbow joints keep sign across sagittal reflection; roll/yaw joints flip sign.
+# Single-frame privileged groups:
+# hand_pull_priv (11): [mask_l, mask_r, F_l_yaw(3)/35, F_r_yaw(3)/35, vx_eff, vy_eff, wz_eff]
+# task_meta (4):       [task_id, vx_target, vy_target, wz_target]
+_PRIV_PERM = (1, 0, 5, 6, 7, 2, 3, 4, 8, 9, 10)
+_PRIV_SIGN = (1.0, 1.0, 1.0, -1.0, 1.0, 1.0, -1.0, 1.0, 1.0, -1.0, -1.0)
+_META_SIGN = (1.0, 1.0, -1.0, -1.0)
+
+# Pitch/knee/elbow joints preserve sign across sagittal reflection; roll/yaw joints flip sign.
 _PITCH_TOKENS = ("_pitch_", "knee", "elbow")
 _FLIP_TOKENS = ("_roll_", "_yaw_")
 _EXPLICIT_SIGNS: dict[str, float] = {
@@ -73,30 +80,26 @@ def _sign_from_name(name: str) -> float:
 
 
 def _get_policy_mirror_map(env: Any, device: torch.device) -> tuple[torch.Tensor, torch.Tensor]:
-    """Return `(perm, sign)` tensors in exact MDP2 entity-order 23-DoF policy joint layout."""
-    cache = getattr(env, "_x2_flat_omni_23dof_mirror_map", None)
+    """Return ``(perm, sign)`` tensors in exact MDP2 entity-order 23-DoF policy joint layout."""
+    cache = getattr(env, "_x2_walk_23dof_mirror_map", None)
     if cache is not None and cache[0].device == device:
         return cache
 
     robot = env.scene["robot"]
     env_names = list(robot.joint_names)
     policy_set = set(POLICY_JOINT_NAMES)
-    # Match SubsetSelector ordering: matching elements in entity order.
     selected_ids = [i for i, n in enumerate(env_names) if n in policy_set]
     selected_names = [env_names[i] for i in selected_ids]
     if len(selected_names) != len(POLICY_JOINT_NAMES):
         missing = sorted(policy_set - set(selected_names))
         raise ValueError(f"Robot is missing expected policy joints: {missing}")
 
-    perm_list = [selected_names.index(_counterpart(n)) for n in selected_names]
-    sign_list = [_sign_from_name(n) for n in selected_names]
-    perm = torch.tensor(perm_list, dtype=torch.long, device=device)
-    sign = torch.tensor(sign_list, dtype=torch.float32, device=device)
+    perm = torch.tensor([selected_names.index(_counterpart(n)) for n in selected_names], dtype=torch.long, device=device)
+    sign = torch.tensor([_sign_from_name(n) for n in selected_names], dtype=torch.float32, device=device)
 
     if not torch.equal(perm[perm], torch.arange(len(selected_names), device=device)):
         raise RuntimeError("Policy joint mirror permutation is not an involution")
 
-    # Verify default pose is mirror-symmetric across all 23 policy joints.
     default = robot.data.default_joint_pos
     default_t = (default.torch if hasattr(default, "torch") else default)[0]
     default_pol = default_t[selected_ids].to(device=device, dtype=torch.float32)
@@ -108,17 +111,15 @@ def _get_policy_mirror_map(env: Any, device: torch.device) -> tuple[torch.Tensor
             f"{float(default_pol[worst]):+.4f} -> {float(mirrored_default[worst]):+.4f}"
         )
 
-    # Validate feet body pair for Critic feet_height swap.
     foot_names = [n for n in robot.body_names if n.endswith("_ankle_roll_link")]
     if len(foot_names) != 2 or _counterpart(foot_names[0]) != foot_names[1]:
         raise RuntimeError(f"Expected mirror left/right ankle_roll_link pair, got {foot_names}")
 
-    env._x2_flat_omni_23dof_mirror_map = (perm, sign)
+    env._x2_walk_23dof_mirror_map = (perm, sign)
     return perm, sign
 
 
 def _mirror_joint_history(block: torch.Tensor, perm: torch.Tensor, sign: torch.Tensor) -> torch.Tensor:
-    """Mirror a term-stacked joint history block shaped `(B, H * D)` -> `(B, H * D)`."""
     n_joints = perm.numel()
     frames = block.shape[1] // n_joints
     reshaped = block.reshape(block.shape[0] * frames, n_joints)
@@ -126,7 +127,6 @@ def _mirror_joint_history(block: torch.Tensor, perm: torch.Tensor, sign: torch.T
 
 
 def _mirror_feet_pair_history(block: torch.Tensor) -> torch.Tensor:
-    """Swap left/right foot scalars across a term-stacked history block shaped `(B, H * 2)`."""
     reshaped = block.reshape(block.shape[0] * _HISTORY_LEN, 2)
     return reshaped.flip(dims=[1]).reshape(block.shape)
 
@@ -137,15 +137,24 @@ def _mirror_group(
     perm: torch.Tensor,
     sign: torch.Tensor,
 ) -> torch.Tensor:
-    if group not in _GROUP_LAYOUTS:
-        raise ValueError(f"Unsupported observation group {group!r} for X2-Flat-Omni symmetry")
+    if group == "hand_pull_priv":
+        if obs.shape[1] != 11:
+            raise ValueError(f"hand_pull_priv: expected 11 features, got {obs.shape[1]}")
+        p = torch.tensor(_PRIV_PERM, dtype=torch.long, device=obs.device)
+        s = torch.tensor(_PRIV_SIGN, dtype=obs.dtype, device=obs.device)
+        return obs[:, p] * s
+    if group == "task_meta":
+        if obs.shape[1] != 4:
+            raise ValueError(f"task_meta: expected 4 features, got {obs.shape[1]}")
+        s = torch.tensor(_META_SIGN, dtype=obs.dtype, device=obs.device)
+        return obs * s
+    if group not in _HISTORY_GROUP_LAYOUTS:
+        raise ValueError(f"Unsupported observation group {group!r} for X2-Walk symmetry")
 
-    layout = _GROUP_LAYOUTS[group]
+    layout = _HISTORY_GROUP_LAYOUTS[group]
     expected_dim = sum(dim for _, dim in layout) * _HISTORY_LEN
     if obs.shape[1] != expected_dim:
-        raise ValueError(
-            f"{group}: expected {expected_dim} features ({_HISTORY_LEN} frames), got {obs.shape[1]}"
-        )
+        raise ValueError(f"{group}: expected {expected_dim} features ({_HISTORY_LEN} frames), got {obs.shape[1]}")
 
     out = obs.clone()
     offset = 0

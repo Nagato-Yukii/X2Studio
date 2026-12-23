@@ -1,3 +1,3 @@
-"""Locomotion task family (`flat_omni`, `stairs`, `decoupled_wbc`)."""
+"""Locomotion task family (`walk`)."""
 
-from . import flat_omni  # noqa: F401
+from . import walk  # noqa: F401

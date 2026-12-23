@@ -1,0 +1,592 @@
+model:
+  name: x2_walk_ppo_model_5999
+  task: X2-Walk-v0
+  robot: x2_ultra
+  spec_version: 1.3.0
+  iteration: 5999
+  onnx_opset: 17
+  input_name: obs
+  input_shape:
+  - 1
+  - 390
+  output_name: actions
+  output_shape:
+  - 1
+  - 23
+  aux_vel_head_dropped_at_export: true
+  notes: Stand-alone 390->23 policy supporting omnidirectional locomotion, crisp walk-to-stop
+    settling, and zero-command hand-guided compliance (pull left/right/both hands
+    to walk, release to stop and stand still).
+artifacts:
+  onnx:
+    file: policy.onnx
+    sha256: 1fae64f25dfeb0d82ef361af063a3e3bf3d28d3e0ae41b51a1b9df1f68a8e8f4
+    opset_version: 17
+    input_name: obs
+    input_shape:
+    - 1
+    - 390
+    input_dtype: float32
+    output_name: actions
+    output_shape:
+    - 1
+    - 23
+    output_dtype: float32
+    external_data_sidecar: false
+    max_abs_diff_vs_pytorch: 3.815e-06
+  note: Raw training checkpoints (*.pt) are excluded from git; only the verified standalone
+    ONNX graph and this manifest are shipped in models/walk/. Joint ordering below records
+    the live Newton MJWarp entity order used during training and export.
+timing:
+  physics_hz: 500
+  physics_dt_s: 0.002
+  control_hz: 50
+  control_dt_s: 0.02
+  decimation: 10
+  trained_action_delay_ms:
+  - 0
+command_limits:
+  lin_vel_x_mps:
+  - -0.8
+  - 1.0
+  lin_vel_y_mps:
+  - -0.5
+  - 0.5
+  ang_vel_z_radps:
+  - -1.0
+  - 1.0
+  deadzone: 0.1
+  zero_cmd_threshold: 0.05
+  hand_pull_admittance:
+    force_deadband_N: 6.0
+    kv_lin_mps_per_N: 0.032
+    vx_limits_mps:
+    - -0.6
+    - 0.8
+    vy_limits_mps:
+    - -0.4
+    - 0.4
+    torque_deadband_Nm: 1.2
+    kw_yaw_radps_per_Nm: 0.12
+    wz_limits_radps:
+    - -0.8
+    - 0.8
+  note: Walking command sampling excludes sqrt(vx^2+vy^2) < 0.1 and |wz| < 0.1. At
+    deploy time, if sqrt(vx^2+vy^2) < 0.05 and |wz| < 0.05, zero out command to [0,
+    0, 0] to enable quiet standing and zero-command hand-guided compliance.
+observation:
+  total_dim: 390
+  frame_dim: 78
+  history_length: 5
+  layout: term_major
+  history_order: oldest_first
+  history_order_formula: 'slice[term_offset + h*dim : term_offset + (h+1)*dim] for
+    h in [0(t-4), 1(t-3), 2(t-2), 3(t-1), 4(t)]'
+  clip_observations: null
+  terms:
+  - name: base_ang_vel
+    slice:
+    - 0
+    - 15
+    per_frame_dim: 3
+    scale: 0.2
+    frame: base_body_frame
+    unit: rad/s
+  - name: projected_gravity
+    slice:
+    - 15
+    - 30
+    per_frame_dim: 3
+    scale: 1.0
+    frame: base_body_frame
+    unit: unit_vec (standing=[0,0,-1])
+  - name: velocity_commands
+    slice:
+    - 30
+    - 45
+    per_frame_dim: 3
+    scale: 1.0
+    frame: base_yaw_frame
+    unit: '[vx(m/s), vy(m/s), wz(rad/s)]'
+  - name: joint_pos_rel
+    slice:
+    - 45
+    - 160
+    per_frame_dim: 23
+    scale: 1.0
+    order: policy_joint_names
+    formula: q_policy - default_pos_policy
+    unit: rad
+  - name: joint_vel_rel
+    slice:
+    - 160
+    - 275
+    per_frame_dim: 23
+    scale: 0.05
+    order: policy_joint_names
+    formula: (qd_policy - 0.0) * 0.05
+    unit: rad/s
+  - name: last_action
+    slice:
+    - 275
+    - 390
+    per_frame_dim: 23
+    scale: 1.0
+    order: policy_joint_names
+    formula: previous unclipped policy output action
+    unit: normalized_action
+action:
+  dim: 23
+  clip_actions: null
+  note: PPO policy outputs unclipped torque-setpoint actions (BeyondMimic style).
+    Final torque is clipped to +/- effort_limit (0.9x URDF).
+  control_law: q_target[i] = default_pos[i] + action_scale[i] * action[i]; tau[i]
+    = clip(kp[i]*(q_target[i] - q[i]) - kd[i]*qd[i], -effort_limit[i], effort_limit[i])
+joints:
+  total_dofs: 31
+  entity_order_equals_mujoco_order: false
+  mujoco_joint_names_31:
+  - left_hip_pitch_joint
+  - left_hip_roll_joint
+  - left_hip_yaw_joint
+  - left_knee_joint
+  - left_ankle_pitch_joint
+  - left_ankle_roll_joint
+  - right_hip_pitch_joint
+  - right_hip_roll_joint
+  - right_hip_yaw_joint
+  - right_knee_joint
+  - right_ankle_pitch_joint
+  - right_ankle_roll_joint
+  - waist_yaw_joint
+  - waist_pitch_joint
+  - waist_roll_joint
+  - left_shoulder_pitch_joint
+  - left_shoulder_roll_joint
+  - left_shoulder_yaw_joint
+  - left_elbow_joint
+  - left_wrist_yaw_joint
+  - left_wrist_pitch_joint
+  - left_wrist_roll_joint
+  - right_shoulder_pitch_joint
+  - right_shoulder_roll_joint
+  - right_shoulder_yaw_joint
+  - right_elbow_joint
+  - right_wrist_yaw_joint
+  - right_wrist_pitch_joint
+  - right_wrist_roll_joint
+  - head_yaw_joint
+  - head_pitch_joint
+  entity_joint_names_31:
+  - left_hip_pitch_joint
+  - left_hip_roll_joint
+  - left_hip_yaw_joint
+  - left_knee_joint
+  - left_ankle_pitch_joint
+  - left_ankle_roll_joint
+  - right_hip_pitch_joint
+  - right_hip_roll_joint
+  - right_hip_yaw_joint
+  - right_knee_joint
+  - right_ankle_pitch_joint
+  - right_ankle_roll_joint
+  - waist_yaw_joint
+  - waist_pitch_joint
+  - waist_roll_joint
+  - head_yaw_joint
+  - head_pitch_joint
+  - left_shoulder_pitch_joint
+  - left_shoulder_roll_joint
+  - left_shoulder_yaw_joint
+  - left_elbow_joint
+  - left_wrist_yaw_joint
+  - left_wrist_pitch_joint
+  - left_wrist_roll_joint
+  - right_shoulder_pitch_joint
+  - right_shoulder_roll_joint
+  - right_shoulder_yaw_joint
+  - right_elbow_joint
+  - right_wrist_yaw_joint
+  - right_wrist_pitch_joint
+  - right_wrist_roll_joint
+  policy_joint_names_23:
+  - left_hip_pitch_joint
+  - left_hip_roll_joint
+  - left_hip_yaw_joint
+  - left_knee_joint
+  - left_ankle_pitch_joint
+  - left_ankle_roll_joint
+  - right_hip_pitch_joint
+  - right_hip_roll_joint
+  - right_hip_yaw_joint
+  - right_knee_joint
+  - right_ankle_pitch_joint
+  - right_ankle_roll_joint
+  - waist_yaw_joint
+  - waist_pitch_joint
+  - waist_roll_joint
+  - left_shoulder_pitch_joint
+  - left_shoulder_roll_joint
+  - left_shoulder_yaw_joint
+  - left_elbow_joint
+  - right_shoulder_pitch_joint
+  - right_shoulder_roll_joint
+  - right_shoulder_yaw_joint
+  - right_elbow_joint
+  policy_to_mujoco_idx:
+  - 0
+  - 1
+  - 2
+  - 3
+  - 4
+  - 5
+  - 6
+  - 7
+  - 8
+  - 9
+  - 10
+  - 11
+  - 12
+  - 13
+  - 14
+  - 15
+  - 16
+  - 17
+  - 18
+  - 22
+  - 23
+  - 24
+  - 25
+  mujoco_passive_idx:
+  - 19
+  - 20
+  - 21
+  - 26
+  - 27
+  - 28
+  - 29
+  - 30
+  policy_joints:
+  - policy_idx: 0
+    mujoco_idx: 0
+    name: left_hip_pitch_joint
+    default_pos: -0.25
+    kp: 133.24187
+    kd: 8.482441
+    action_scale: 0.202639
+    effort_limit: 108.0
+    velocity_limit: 10.7424
+    armature: 0.03375056
+  - policy_idx: 1
+    mujoco_idx: 1
+    name: left_hip_roll_joint
+    default_pos: 0.0
+    kp: 133.24187
+    kd: 8.482441
+    action_scale: 0.202639
+    effort_limit: 108.0
+    velocity_limit: 10.7424
+    armature: 0.03375056
+  - policy_idx: 2
+    mujoco_idx: 2
+    name: left_hip_yaw_joint
+    default_pos: 0.0
+    kp: 133.24187
+    kd: 8.482441
+    action_scale: 0.202639
+    effort_limit: 108.0
+    velocity_limit: 10.7424
+    armature: 0.03375056
+  - policy_idx: 3
+    mujoco_idx: 3
+    name: left_knee_joint
+    default_pos: 0.45
+    kp: 133.24187
+    kd: 8.482441
+    action_scale: 0.202639
+    effort_limit: 108.0
+    velocity_limit: 10.7424
+    armature: 0.03375056
+  - policy_idx: 4
+    mujoco_idx: 4
+    name: left_ankle_pitch_joint
+    default_pos: -0.2
+    kp: 33.615754
+    kd: 2.140045
+    action_scale: 0.240958
+    effort_limit: 32.4
+    velocity_limit: 11.7783
+    armature: 0.00851497
+  - policy_idx: 5
+    mujoco_idx: 5
+    name: left_ankle_roll_joint
+    default_pos: 0.0
+    kp: 12.804825
+    kd: 0.81518
+    action_scale: 0.421716
+    effort_limit: 21.6
+    velocity_limit: 13.5693
+    armature: 0.0032435
+  - policy_idx: 6
+    mujoco_idx: 6
+    name: right_hip_pitch_joint
+    default_pos: -0.25
+    kp: 133.24187
+    kd: 8.482441
+    action_scale: 0.202639
+    effort_limit: 108.0
+    velocity_limit: 10.7424
+    armature: 0.03375056
+  - policy_idx: 7
+    mujoco_idx: 7
+    name: right_hip_roll_joint
+    default_pos: 0.0
+    kp: 133.24187
+    kd: 8.482441
+    action_scale: 0.202639
+    effort_limit: 108.0
+    velocity_limit: 10.7424
+    armature: 0.03375056
+  - policy_idx: 8
+    mujoco_idx: 8
+    name: right_hip_yaw_joint
+    default_pos: 0.0
+    kp: 133.24187
+    kd: 8.482441
+    action_scale: 0.202639
+    effort_limit: 108.0
+    velocity_limit: 10.7424
+    armature: 0.03375056
+  - policy_idx: 9
+    mujoco_idx: 9
+    name: right_knee_joint
+    default_pos: 0.45
+    kp: 133.24187
+    kd: 8.482441
+    action_scale: 0.202639
+    effort_limit: 108.0
+    velocity_limit: 10.7424
+    armature: 0.03375056
+  - policy_idx: 10
+    mujoco_idx: 10
+    name: right_ankle_pitch_joint
+    default_pos: -0.2
+    kp: 33.615754
+    kd: 2.140045
+    action_scale: 0.240958
+    effort_limit: 32.4
+    velocity_limit: 11.7783
+    armature: 0.00851497
+  - policy_idx: 11
+    mujoco_idx: 11
+    name: right_ankle_roll_joint
+    default_pos: 0.0
+    kp: 12.804825
+    kd: 0.81518
+    action_scale: 0.421716
+    effort_limit: 21.6
+    velocity_limit: 13.5693
+    armature: 0.0032435
+  - policy_idx: 12
+    mujoco_idx: 12
+    name: waist_yaw_joint
+    default_pos: 0.0
+    kp: 133.24187
+    kd: 8.482441
+    action_scale: 0.202639
+    effort_limit: 108.0
+    velocity_limit: 10.7424
+    armature: 0.03375056
+  - policy_idx: 13
+    mujoco_idx: 13
+    name: waist_pitch_joint
+    default_pos: 0.0
+    kp: 12.804825
+    kd: 0.81518
+    action_scale: 0.843432
+    effort_limit: 43.2
+    velocity_limit: 11.7792
+    armature: 0.0032435
+  - policy_idx: 14
+    mujoco_idx: 14
+    name: waist_roll_joint
+    default_pos: 0.0
+    kp: 12.804825
+    kd: 0.81518
+    action_scale: 0.843432
+    effort_limit: 43.2
+    velocity_limit: 11.7792
+    armature: 0.0032435
+  - policy_idx: 15
+    mujoco_idx: 15
+    name: left_shoulder_pitch_joint
+    default_pos: 0.4
+    kp: 33.615754
+    kd: 2.140045
+    action_scale: 0.240958
+    effort_limit: 32.4
+    velocity_limit: 11.7792
+    armature: 0.00851497
+  - policy_idx: 16
+    mujoco_idx: 16
+    name: left_shoulder_roll_joint
+    default_pos: 0.2
+    kp: 33.615754
+    kd: 2.140045
+    action_scale: 0.240958
+    effort_limit: 32.4
+    velocity_limit: 11.7792
+    armature: 0.00851497
+  - policy_idx: 17
+    mujoco_idx: 17
+    name: left_shoulder_yaw_joint
+    default_pos: 0.0
+    kp: 12.804825
+    kd: 0.81518
+    action_scale: 0.421716
+    effort_limit: 21.6
+    velocity_limit: 13.5693
+    armature: 0.0032435
+  - policy_idx: 18
+    mujoco_idx: 18
+    name: left_elbow_joint
+    default_pos: -1.2
+    kp: 12.804825
+    kd: 0.81518
+    action_scale: 0.421716
+    effort_limit: 21.6
+    velocity_limit: 13.5693
+    armature: 0.0032435
+  - policy_idx: 19
+    mujoco_idx: 22
+    name: right_shoulder_pitch_joint
+    default_pos: 0.4
+    kp: 33.615754
+    kd: 2.140045
+    action_scale: 0.240958
+    effort_limit: 32.4
+    velocity_limit: 11.7792
+    armature: 0.00851497
+  - policy_idx: 20
+    mujoco_idx: 23
+    name: right_shoulder_roll_joint
+    default_pos: -0.2
+    kp: 33.615754
+    kd: 2.140045
+    action_scale: 0.240958
+    effort_limit: 32.4
+    velocity_limit: 11.7792
+    armature: 0.00851497
+  - policy_idx: 21
+    mujoco_idx: 24
+    name: right_shoulder_yaw_joint
+    default_pos: 0.0
+    kp: 12.804825
+    kd: 0.81518
+    action_scale: 0.421716
+    effort_limit: 21.6
+    velocity_limit: 13.5693
+    armature: 0.0032435
+  - policy_idx: 22
+    mujoco_idx: 25
+    name: right_elbow_joint
+    default_pos: -1.2
+    kp: 12.804825
+    kd: 0.81518
+    action_scale: 0.421716
+    effort_limit: 21.6
+    velocity_limit: 13.5693
+    armature: 0.0032435
+  passive_joints:
+  - mujoco_idx: 19
+    name: left_wrist_yaw_joint
+    mode: pure_damping
+    target_pos: 0.0
+    target_vel: 0.0
+    kp: 0.0
+    kd: 1.5
+    effort_limit: 21.6
+    velocity_limit: 13.5693
+    armature: 0.0032435
+    armature_note: AgiBot reflected rotor inertia
+  - mujoco_idx: 20
+    name: left_wrist_pitch_joint
+    mode: pure_damping
+    target_pos: 0.0
+    target_vel: 0.0
+    kp: 0.0
+    kd: 1.5
+    effort_limit: 4.32
+    velocity_limit: 3.7692
+    armature: 0.020402
+    armature_note: AgiBot reflected rotor inertia
+  - mujoco_idx: 21
+    name: left_wrist_roll_joint
+    mode: pure_damping
+    target_pos: 0.0
+    target_vel: 0.0
+    kp: 0.0
+    kd: 1.5
+    effort_limit: 4.32
+    velocity_limit: 3.7692
+    armature: 0.020402
+    armature_note: AgiBot reflected rotor inertia
+  - mujoco_idx: 26
+    name: right_wrist_yaw_joint
+    mode: pure_damping
+    target_pos: 0.0
+    target_vel: 0.0
+    kp: 0.0
+    kd: 1.5
+    effort_limit: 21.6
+    velocity_limit: 13.5693
+    armature: 0.0032435
+    armature_note: AgiBot reflected rotor inertia
+  - mujoco_idx: 27
+    name: right_wrist_pitch_joint
+    mode: pure_damping
+    target_pos: 0.0
+    target_vel: 0.0
+    kp: 0.0
+    kd: 1.5
+    effort_limit: 4.32
+    velocity_limit: 3.7692
+    armature: 0.020402
+    armature_note: AgiBot reflected rotor inertia
+  - mujoco_idx: 28
+    name: right_wrist_roll_joint
+    mode: pure_damping
+    target_pos: 0.0
+    target_vel: 0.0
+    kp: 0.0
+    kd: 1.5
+    effort_limit: 4.32
+    velocity_limit: 3.7692
+    armature: 0.020402
+    armature_note: AgiBot reflected rotor inertia
+  - mujoco_idx: 29
+    name: head_yaw_joint
+    mode: pure_damping
+    target_pos: 0.0
+    target_vel: 0.0
+    kp: 0.0
+    kd: 1.5
+    effort_limit: 2.34
+    velocity_limit: 5.4171
+    armature: 0.001
+    armature_note: EMPIRICAL ESTIMATE (0.001, not provided by AgiBot)
+  - mujoco_idx: 30
+    name: head_pitch_joint
+    mode: pure_damping
+    target_pos: 0.0
+    target_vel: 0.0
+    kp: 0.0
+    kd: 1.5
+    effort_limit: 0.54
+    velocity_limit: 5.652
+    armature: 0.001
+    armature_note: EMPIRICAL ESTIMATE (0.001, not provided by AgiBot)
+standing_geometry:
+  default_base_height_m: 0.66
+  spawn_base_height_m: 0.672
+  foot_sole_offset_z_m: 0.073

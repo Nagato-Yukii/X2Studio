@@ -1,66 +1,76 @@
 # X2Studio
 
-Workspace for **AgiBot X2 Ultra (31-DoF)** locomotion RL training (and future manipulation & deployment).
+Locomotion RL training workspace for **AgiBot X2 Ultra (31-DoF)** targeting **Isaac Lab `v3.1.0`** (`MDP2RLEnv` + `newton_mjwarp` + RSL-RL).
 
 ## Directory Layout
 
 ```text
 X2Studio/
-├── robot_specs/          # Single source of truth (x2_ultra_spec.yaml)
+├── robot_specs/                 # Single source of truth (x2_ultra_spec.yaml + USD)
 ├── train/
-│   ├── rl/               # x2studio_rl package targeting Isaac Lab v3.1.0
+│   ├── rl/                      # x2studio_rl package targeting Isaac Lab v3.1.0
 │   │   ├── x2studio_rl/
-│   │   │   ├── assets/   # X2 Ultra ArticulationCfg / ActuatorCfg
-│   │   │   ├── mdp/      # Shared MDP / MDP2 terms
-│   │   │   ├── agents/   # RSL-RL PPO & native SAC config templates
-│   │   │   └── tasks/locomotion/{flat_omni,stairs,decoupled_wbc}/
-│   │   ├── experiments/  # Local multi-variant sandbox (gitignored except README)
-│   │   └── scripts/      # Training & evaluation usage docs/scripts
-│   └── mani/             # Empty placeholder for future manipulation / VLA
-├── deploy/               # Empty placeholder (future Sim2Sim / Sim2Real reusing x2ultraDeploy)
-├── models/               # Curated ONNX + deploy_cfg.yaml bundles
-├── BENCHMARK.md          # Experiment comparison & promotion table
-└── env.sh                # Activates external Isaac Lab v3.1.0 venv
+│   │   │   ├── algo/            # MultiTaskAuxPPO, AuxVelActorModel, DualTaskCriticModel
+│   │   │   ├── assets/          # X2 Ultra ArticulationCfg / ActuatorCfg
+│   │   │   ├── mdp/             # Shared MDP2 terms, hand-guided compliance, sagittal symmetry
+│   │   │   └── tasks/locomotion/walk/   # Unified `X2-Walk-v0` task & PPO runner config
+│   │   ├── tests/               # End-to-end physics, MDP2, PPO, and ONNX parity tests
+│   │   ├── experiments/         # Local scratch sandbox (gitignored except README)
+│   │   └── scripts/             # Verified CLI training & evaluation commands
+│   └── mani/                    # Placeholder for future manipulation / loco-mani
+├── deploy/                      # Placeholder for future Sim2Sim / Sim2Real deployment
+├── models/walk/                 # Curated standalone ONNX + deploy_manifest.yaml bundle
+├── BENCHMARK.md                 # Verified IsaacLab + MuJoCo Sim2Sim metrics
+└── env.sh                       # Activates external Isaac Lab v3.1.0 venv
 ```
 
-## Isaac Lab v3.1.0 Environment (External Shared Venv)
+## Task Overview: `X2-Walk-v0`
 
-Isaac Lab **`v3.1.0`** (`ea68a5be`) is installed externally at `/home/suzumiyaharuhi/Desktop/isaaclab3_1` using a `uv`-managed `.venv` (reusing cached Python 3.12 and PyTorch/CUDA wheels via hardlinks).
+A single 23-DoF locomotion policy (**390-dim actor input -> 23-dim joint position target**, 8 passive wrist/head joints in pure damping `Kp=0, Kd=1.5`) trained via Asymmetric Multi-Task PPO:
 
-`train/rl` is editable-installed into that `.venv` with `--no-deps`, so Isaac Lab's locked dependencies remain untouched.
+- **Omnidirectional velocity tracking + quiet standing** (`70%` of envs): tracks `[vx, vy, wz]` over `vx ∈ [-0.8, 1.0] m/s`, `vy ∈ [-0.5, 0.5] m/s`, `wz ∈ [-1.0, 1.0] rad/s`, with dual-threshold stepping gates so walk-to-stop settles quickly with zero in-place marching.
+- **Zero-command hand-guided compliance** (`30%` of envs): with `velocity_commands = [0, 0, 0]`, sustained forces on the wrists are mapped through a sagittally symmetric planar + eccentric-torque admittance model. Without any task ID or force sensor, the actor infers human pull direction/magnitude from proprioceptive history via an auxiliary 3D effective-velocity head (`aux_vel_head`, dropped at ONNX export).
+- **Per-task independent critics + joint advantage normalization**: `critic_cmd` (415 dims) and `critic_pull` (426 dims, with privileged hand-force features) maintain fully isolated weights, normalizers, and gradient clipping while normalizing GAE advantages jointly across all environments and both tasks.
+- **Full CUDA Graph capture**: sustained wrist forces use Newton `permanent_wrench_composer` with pre-capture initialization (`env.is_captured == True`).
+
+## Environment Setup
+
+Install Isaac Lab **`v3.1.0`** externally (e.g. `../isaaclab3_1`), then editable-install `train/rl` into its `.venv` with `--no-deps`:
 
 ```bash
-source /home/suzumiyaharuhi/Desktop/X2Studio/env.sh
-python -c "import isaaclab, x2studio_rl; spec = x2studio_rl.load_robot_spec(); print(spec['robot_name'], len(spec['joints']['names']))"
+source ./env.sh
+uv pip install --python "$VIRTUAL_ENV/bin/python" --no-deps -e ./train/rl
 ```
 
-> **Important:** Invoke `isaaclab` directly from the activated venv (or `uv run --no-sync isaaclab ...`). Running bare `uv run` inside `/home/suzumiyaharuhi/Desktop/isaaclab3_1` will re-sync against `uv.lock` and remove the editable `x2studio_rl` install.
+> **Note:** Invoke `isaaclab` directly from the activated venv (or `uv run --no-sync isaaclab ...`). Running bare `uv run` inside the Isaac Lab repo will re-sync against `uv.lock` and strip the editable `x2studio_rl` install.
 
-## Key Isaac Lab v3.1.0 Capabilities
-
-- **MDP2 (compiled MDP):** `isaaclab_experimental.mdp2` + `isaaclab_experimental.envs:MDP2RLEnv`
-- **Native RSL-RL SAC:** `rsl-rl-lib-extras==6.0.0.2`, `isaaclab_rl.rsl_rl.sac_cfg:RslRlSacRunnerCfg` (`rsl_rl_sac_cfg_entry_point`)
-- **Default physics backend:** `newton_mjwarp` (Newton `1.9.0` + Warp `1.20.1`)
-
-## Quickstart: `X2-Flat-Omni-v0` (MDP2 + PPO / FlashSAC)
+## Quickstart
 
 ```bash
-source /home/suzumiyaharuhi/Desktop/X2Studio/env.sh
+source ./env.sh
 
-# Sanity check registration
+# Verify task registration
 isaaclab list_envs --keyword X2
 
-# PPO
-isaaclab train --rl_library rsl_rl --task X2-Flat-Omni-v0 \
-    --num_envs 512 --max_iterations 3000 physics=newton_mjwarp
+# Train from scratch
+isaaclab train --rl_library rsl_rl --task X2-Walk-v0 \
+    --num_envs 4096 --max_iterations 6000 physics=newton_mjwarp
 
-# Native RSL-RL FlashSAC
-isaaclab train --rl_library rsl_rl --agent rsl_rl_sac_cfg_entry_point \
-    --task X2-Flat-Omni-v0 --num_envs 512 --max_iterations 6600 physics=newton_mjwarp
+# Optional warm-start from a pretrained single-critic walk checkpoint
+isaaclab train --rl_library rsl_rl --task X2-Walk-v0 \
+    --num_envs 8194 --max_iterations 6000 \
+    agent.algorithm.warm_start_checkpoint=/path/to/pretrained_model.pt \
+    physics=newton_mjwarp
+
+# Visualize a checkpoint
+isaaclab play --rl_library rsl_rl --task X2-Walk-v0 --checkpoint latest --viz newton
+
+# Run verification test suite
+python train/rl/tests/test_walk.py
 ```
 
-## Workflow: Experiment -> Benchmark -> Promote
+## Contributors
 
-1. Run ablations (PPO vs SAC, MDP2 vs Manager, reward tuning) under `train/rl/experiments/` or on `exp/*` branches.
-2. Record metrics and Sim2Sim outcomes in `BENCHMARK.md`.
-3. Promote only the winning task code to `train/rl/x2studio_rl/tasks/` and its curated bundle to `models/` on `main`.
+- **Nagato-Yukii**
+- **Gemini** (Google DeepMind)
+- **GPT** (OpenAI)

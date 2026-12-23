@@ -13,7 +13,7 @@
 #
 # Limits & passive damping state:
 #   - effort_limit and velocity_limit are 0.9x the official URDF/manual values
-#     from /home/suzumiyaharuhi/Desktop/X2_URDF-v1.3.0/x2_ultra_simple_collision.urdf.
+#     from X2_URDF-v1.3.0/x2_ultra_simple_collision.urdf.
 #   - All 8 non-policy joints (6 wrists + 2 head) use pure damping (Kp=0.0, Kd=1.5), matching
 #     x2ultraDeploy/deploy/legged_system/src/LeggedSystem.cpp#L733-L734's per-cycle damping/safe-default
 #     state (NOTE: DreamWaqState.cpp#L478 later overrides all 31 joints with active YAML PD for its
@@ -32,7 +32,7 @@ default_base_height: 0.660  # flat-foot standing pelvis height (exact URDF FK: 0
 spawn_base_height: 0.672    # reset spawn height (0.85..1.15 joint scale FK ground Z in [0.654284, 0.670135] m -> 0% penetration)
 
 # Exact 12 foot collision spheres in ankle_roll_link frame: [cx, cy, cz, radius] (m),
-# extracted from /home/suzumiyaharuhi/Desktop/X2_URDF-v1.3.0/x2_ultra_simple_collision.urdf
+# extracted from X2_URDF-v1.3.0/x2_ultra_simple_collision.urdf
 # (identical local coordinates on left_ankle_roll_link and right_ankle_roll_link).
 foot_collision_spheres:
   - [-0.050,  0.050, -0.068, 0.005]
@@ -56,7 +56,7 @@ control_model:
   head_mode: pure_damping   # LeggedSystem.cpp#L733-L734 damping/safe-default state: Kp=0.0, Kd=1.5; empirical armature=0.001 (not provided by AgiBot)
 
 assets:
-  urdf_reference_dir: /home/suzumiyaharuhi/Desktop/X2_URDF-v1.3.0
+  urdf_reference_release: X2_URDF-v1.3.0
   urdf_file: x2_ultra.urdf
   urdf_simple_collision_file: x2_ultra_simple_collision.urdf
   mjcf_file: x2_ultra.xml
