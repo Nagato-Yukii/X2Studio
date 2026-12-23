@@ -5,7 +5,9 @@ Verified Isaac Lab `v3.1.0` CLI commands for `X2-Walk-v0` (`MDP2RLEnv` + `newton
 Activate the shared virtualenv first (do **not** run bare `uv run`, which would re-sync and strip the editable `x2studio_rl` install):
 
 ```bash
+export ISAACLAB_ROOT=/path/to/isaaclab3_1   # optional if placed at ../isaaclab3_1
 source ./env.sh
+uv pip install --python "$VIRTUAL_ENV/bin/python" --no-deps -e ./train/rl  # first time only
 
 # List registered X2 tasks
 isaaclab list_envs --keyword X2
