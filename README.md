@@ -1,12 +1,14 @@
 # X2Studio
 
+**English** | [简体中文](README_zh.md)
+
 Locomotion RL training workspace for **AgiBot X2 Ultra (31-DoF)** targeting **Isaac Lab `v3.1.0`** (`MDP2RLEnv` + `newton_mjwarp` + RSL-RL).
 
 ## Supported Models
 
 | Model | Summary | Checkpoint |
 | --- | --- | --- |
-| `walk` (`X2-Walk-v0`) | 平地全向行走、稳站与拉手跟走，真机可行 | [`models/walk/policy.onnx`](models/walk/policy.onnx) |
+| `walk` (`X2-Walk-v0`) | Flat-ground omni-walk, stand & hand-guide (Sim2Real ready) | [`models/walk/policy.onnx`](models/walk/policy.onnx) |
 
 ![X2-Walk-v0 Network Architecture](docs/walk_architecture.png)
 
