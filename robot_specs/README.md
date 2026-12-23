@@ -1,6 +1,6 @@
 # `robot_specs/`
 
-Single source of truth for X2 Ultra hardware parameters shared by training (`train/`) and future deployment (`deploy/`).
+Single source of truth for X2 Ultra hardware parameters shared by training (`train/`) and ROS 2 test deployment (`deploy/`).
 
 ## Files
 
@@ -10,7 +10,7 @@ Single source of truth for X2 Ultra hardware parameters shared by training (`tra
   - Real reflected rotor inertias (`armature`) from AgiBot engineers: PF96 (`0.03375056`), PF74 (`0.00851497`), PF59 (`0.00324350`), HAND (`0.02040200`). **HEAD (`0.00100000`) was not provided by AgiBot and is an empirical estimate.**
   - `effort_limit` & `velocity_limit`: **0.9×** official URDF/manual values (`limit_scale: 0.9`).
   - DreamWaQ / BeyondMimic 2nd-order PD model ($f_n = 10\text{ Hz}, \zeta = 2.0$): $K_p = I_{\text{arm}} \omega_n^2$, $K_d = 2\zeta I_{\text{arm}} \omega_n$, and per-joint `action_scale = 0.25 * effort_limit_0.9 / Kp` for the 23 policy joints.
-  - Non-policy joints (8 DoFs: 6 wrists + 2 head): pure damping (`Kp = 0.0, Kd = 1.5`), using the damping/safe-default state from `x2ultraDeploy/deploy/legged_system/src/LeggedSystem.cpp#L733-L734`. Note that existing `DreamWaqState.cpp#L478` later overwrites all 31 joints with active YAML PD for its 31-DoF policy; future `X2Studio/deploy/` must explicitly command `Kp = 0.0, Kd = 1.5` for these 8 passive joints and consume a versioned 23-DoF policy manifest (exact entity joint order, defaults, per-joint PD & `action_scale`, and term-major obs layout).
+  - Non-policy joints (8 DoFs: 6 wrists + 2 head): pure damping (`Kp = 0.0, Kd = 1.5`). In `deploy/rl_controllers/src/WalkState.cpp` and `deploy/rl_controllers/config/x2_walk.yaml`, these 8 passive joints are explicitly commanded with `Kp = 0.0, Kd = 1.5` alongside the 23 active policy joints (matching `models/walk/deploy_manifest.yaml`).
   - Joint-order permutation tables, `rgbd_head_front` extrinsics, and `assets.usd_path`.
 - `assets/x2_ultra/` (~33 MB): Multi-physics USD converted from `X2_URDF-v1.3.0/x2_ultra_simple_collision.urdf` via Isaac Lab `v3.1.0` `scripts/tools/convert_urdf.py --merge_joints --joint_stiffness 0.0 --joint_damping 0.0` (contains `physics.usda`, `physx.usda`, and `mujoco.usda` payloads).
 
