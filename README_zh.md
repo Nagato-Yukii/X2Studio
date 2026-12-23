@@ -10,9 +10,9 @@
 | --- | --- | --- |
 | `walk` (`X2-Walk-v0`) | 平地全向行走、稳站与拉手跟走，真机可行 | [`models/walk/policy.onnx`](models/walk/policy.onnx) |
 
-![X2-Walk-v0 网络架构](docs/walk_architecture.png)
+## 任务简介
 
-## 任务简介：`X2-Walk-v0`
+### (1) `walk`（`X2-Walk-v0`）
 
 单一 23-DoF 行走策略（**390 维 Actor 输入 -> 23 维关节位置目标**，其余 8 个手腕与头部被动关节采用纯阻尼 `Kp=0, Kd=1.5`），基于非对称多任务 PPO 训练：
 
@@ -20,6 +20,8 @@
 - **零指令拉手柔顺跟走**（`30%` 环境）：在 `velocity_commands = [0, 0, 0]` 下，对左右手腕施加持续外力，经矢状面对称的平面 + 偏心力矩导纳模型映射为等效速度。Actor 不接收任务 ID 或力传感器输入，通过本体感知历史与训练期 3D 等效速度辅助头（`aux_vel_head`，导出 ONNX 时移除）隐式推断拉动方向与力度。
 - **分任务独立 Critic + 跨任务联合优势归一化**：`critic_cmd`（415 维）与 `critic_pull`（426 维，含特权手部外力特征）拥有完全独立的网络权重、归一化器与梯度裁剪，并在全部环境与双任务间统一归一化 GAE 优势。
 - **全流程 CUDA Graph 捕获**：持续手部外力通过 Newton `permanent_wrench_composer` 配合预初始化实现（`env.is_captured == True`）。
+
+![X2-Walk-v0 网络架构](docs/walk_architecture.png)
 
 ## 快速开始
 

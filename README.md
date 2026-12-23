@@ -10,9 +10,9 @@ Locomotion RL training workspace for **AgiBot X2 Ultra (31-DoF)** targeting **Is
 | --- | --- | --- |
 | `walk` (`X2-Walk-v0`) | Flat-ground omni-walk, stand & hand-guide (Sim2Real ready) | [`models/walk/policy.onnx`](models/walk/policy.onnx) |
 
-![X2-Walk-v0 Network Architecture](docs/walk_architecture.png)
+## Task Overview
 
-## Task Overview: `X2-Walk-v0`
+### (1) `walk` (`X2-Walk-v0`)
 
 A single 23-DoF locomotion policy (**390-dim actor input -> 23-dim joint position target**, 8 passive wrist/head joints in pure damping `Kp=0, Kd=1.5`) trained via Asymmetric Multi-Task PPO:
 
@@ -20,6 +20,8 @@ A single 23-DoF locomotion policy (**390-dim actor input -> 23-dim joint positio
 - **Zero-command hand-guided compliance** (`30%` of envs): with `velocity_commands = [0, 0, 0]`, sustained forces on the wrists are mapped through a sagittally symmetric planar + eccentric-torque admittance model. Without any task ID or force sensor, the actor infers human pull direction/magnitude from proprioceptive history via an auxiliary 3D effective-velocity head (`aux_vel_head`, dropped at ONNX export).
 - **Per-task independent critics + joint advantage normalization**: `critic_cmd` (415 dims) and `critic_pull` (426 dims, with privileged hand-force features) maintain fully isolated weights, normalizers, and gradient clipping while normalizing GAE advantages jointly across all environments and both tasks.
 - **Full CUDA Graph capture**: sustained wrist forces use Newton `permanent_wrench_composer` with pre-capture initialization (`env.is_captured == True`).
+
+![X2-Walk-v0 Network Architecture](docs/walk_architecture.png)
 
 ## Quickstart
 
