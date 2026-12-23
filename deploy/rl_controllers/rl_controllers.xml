@@ -1,0 +1,9 @@
+<library path="rl_controllers">
+  <class name="legged/X2Controller"
+         type="legged::X2Controller"
+         base_class_type="controller_interface::ControllerInterface">
+    <description>
+      X2Studio unified ROS 2 RL controller (FSM + modular task policy states).
+    </description>
+  </class>
+</library>

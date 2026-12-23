@@ -8,6 +8,12 @@
 build/
 dist/
 
+# ROS 2 deploy colcon build & fetched deps
+deploy/build/
+deploy/install/
+deploy/log/
+deploy/_deps/
+
 # Training logs & outputs
 logs/
 outputs/
