@@ -69,8 +69,6 @@ def launch_setup(context, *args, **kwargs):
             robot_description,
             runtime_cfg.name,
             {"aimrt_cfg_path": aimrt_cfg_path},
-            {"state_align_delay_ms": float(LaunchConfiguration("state_align_delay_ms").perform(context))},
-            {"state_buffer_capacity": int(LaunchConfiguration("state_buffer_capacity").perform(context))},
         ],
         output="both",
     )
@@ -123,15 +121,41 @@ def launch_setup(context, *args, **kwargs):
 def generate_launch_description():
     return LaunchDescription(
         [
-            DeclareLaunchArgument("controllers_config", default_value="x2_walk"),
-            DeclareLaunchArgument("policy_path", default_value=""),
-            DeclareLaunchArgument("urdf_path", default_value=""),
-            DeclareLaunchArgument("aimrt_cfg_path", default_value=os.environ.get("AIMRT_CFG_PATH", "")),
-            DeclareLaunchArgument("controller_update_rate", default_value="500"),
-            DeclareLaunchArgument("policy_decimation", default_value="10"),
-            DeclareLaunchArgument("state_align_delay_ms", default_value="2.0"),
-            DeclareLaunchArgument("state_buffer_capacity", default_value="512"),
-            DeclareLaunchArgument("use_joy_teleop", default_value="false"),
+            DeclareLaunchArgument(
+                "controllers_config",
+                default_value="x2_walk",
+                description="Controller YAML name under rl_controllers/config/ (or absolute path).",
+            ),
+            DeclareLaunchArgument(
+                "policy_path",
+                default_value="",
+                description="Override ONNX policy path (defaults to <X2Studio>/models/walk/policy.onnx).",
+            ),
+            DeclareLaunchArgument(
+                "urdf_path",
+                default_value="",
+                description="Override URDF path (defaults to <X2Studio>/deploy/urdf/x2_ultra.urdf).",
+            ),
+            DeclareLaunchArgument(
+                "aimrt_cfg_path",
+                default_value=os.environ.get("AIMRT_CFG_PATH", ""),
+                description="AimRT ROS 2 channel config YAML (set automatically by start_sim.sh / start_real.sh).",
+            ),
+            DeclareLaunchArgument(
+                "controller_update_rate",
+                default_value="500",
+                description="ros2_control manager update frequency [Hz].",
+            ),
+            DeclareLaunchArgument(
+                "policy_decimation",
+                default_value="10",
+                description="Policy inference decimation (500 Hz / 10 = 50 Hz).",
+            ),
+            DeclareLaunchArgument(
+                "use_joy_teleop",
+                default_value="false",
+                description="Launch joy + joy_teleop nodes for a physical USB gamepad.",
+            ),
             OpaqueFunction(function=launch_setup),
         ]
     )

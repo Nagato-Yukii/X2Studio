@@ -26,12 +26,14 @@
 ## 快速开始
 
 ```bash
+export ISAACLAB_ROOT=/path/to/isaaclab3_1   # 若位于 ../isaaclab3_1 可省略
 source ./env.sh
+uv pip install --python "$VIRTUAL_ENV/bin/python" --no-deps -e ./train/rl  # 首次运行需执行
 
 # 检查任务注册
 isaaclab list_envs --keyword X2
 
-# 从零开始训练
+# 从零开始训练（8 GB 显存建议改用 --num_envs 512）
 isaaclab train --rl_library rsl_rl --task X2-Walk-v0 \
     --num_envs 4096 --max_iterations 6000 physics=newton_mjwarp
 
@@ -47,6 +49,8 @@ isaaclab play --rl_library rsl_rl --task X2-Walk-v0 --checkpoint latest --viz ne
 # 运行回归测试套件
 python train/rl/tests/test_walk.py
 ```
+
+ROS 2 仿真（Sim2Sim）与真机测试部署请见 [`deploy/README.md`](deploy/README.md)（请在**独立终端**中运行，避免与训练侧 Python 3.12 虚拟环境混用）。
 
 ## 贡献者
 

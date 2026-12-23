@@ -17,21 +17,22 @@ legged_system (31-DoF ros2_control hardware interface @ 500 Hz, AimRT ROS 2)
 
 ## External Prerequisites
 
+> **Important:** Run all ROS 2 build and launch commands in a **clean terminal without the RL Python 3.12 virtualenv** (`deactivate` first if `./env.sh` was sourced). ROS 2 Humble `rclpy` requires system Python 3.10.
+
 Keep large SDKs and simulators external to this repository:
 
 1. **Ubuntu 22.04 + ROS 2 Humble** (`ros-humble-ros2-control`, `ros-humble-ros2-controllers`, `ros-humble-robot-state-publisher`) and **CMake `>= 3.24`**.
-2. **AimDK (`aimdk_msgs` v1.1.0)**: Download from the official [AgiBot AimDK Portal](https://x2-aimdk.agibot.com/), build it with `colcon build`, and expose its install directory:
+2. **AimDK (`aimdk_msgs` v1.1.0)**: Download from the official [AgiBot AimDK Portal](https://x2-aimdk.agibot.com/), build it with `colcon build`, and expose its install directory in each new terminal (or place it at `../aimdk_v1.1.0/install` next to `X2Studio` for automatic detection):
    ```bash
    export AIMDK_INSTALL_DIR=/path/to/aimdk_v1.1.0/install
    ```
-   *(If placed at `../aimdk_v1.1.0/install` next to `X2Studio`, `deploy/env.sh` detects it automatically.)*
-3. **ONNX Runtime (`1.19.2`) & AimRT (`v1.4.0`)**: Automatically downloaded during CMake configure from official GitHub releases ([Microsoft ONNX Runtime](https://github.com/microsoft/onnxruntime/releases/tag/v1.19.2), [AimRT](https://github.com/AimRT/AimRT/releases/tag/v1.4.0)). For offline builds, set `ONNXRUNTIME_ROOT` and/or `AIMRT_LOCAL_SOURCE`.
-4. **MuJoCo Simulator (Sim2Sim only, optional for real robot)**: Obtain AgiBot's official AimRT MuJoCo simulator for X2 Ultra from the [AgiBot AimDK Portal](https://x2-aimdk.agibot.com/) (companion open-source assets: [`AgibotTech/agibot_x2_urdf`](https://github.com/AgibotTech/agibot_x2_urdf), [`AgibotTech/x2_rl_deploy`](https://github.com/AgibotTech/x2_rl_deploy)).
+3. **ONNX Runtime (`1.19.2`) & AimRT (`v1.4.0`)**: Automatically downloaded during CMake configure from official GitHub releases ([Microsoft ONNX Runtime](https://github.com/microsoft/onnxruntime/releases/tag/v1.19.2), [AimRT](https://github.com/AimRT/AimRT/releases/tag/v1.4.0)). Note that AimRT also fetches transitive C++ dependencies (e.g. `asio`, `fmt`, `gflags`, `jsoncpp`, `protobuf`, `oneTBB`, `yaml-cpp`) on first configure, so network access is required for a clean build. Optional overrides: `ONNXRUNTIME_ROOT`, `AIMRT_LOCAL_SOURCE`.
+4. **MuJoCo Simulator (Sim2Sim only, optional for real robot)**: Obtain AgiBot's official AimRT MuJoCo simulator for X2 Ultra from the [AgiBot AimDK Portal](https://x2-aimdk.agibot.com/) (companion open-source assets: [`AgibotTech/agibot_x2_urdf`](https://github.com/AgibotTech/agibot_x2_urdf), [`AgibotTech/x2_rl_deploy`](https://github.com/AgibotTech/x2_rl_deploy)). Note: `deploy/urdf/x2_ultra.urdf` provides kinematics and `ros2_control` tags without bundling visual `.STL` meshes; RViz mesh rendering is optional and requires an external mesh package.
 
 ## Build
 
 ```bash
-export AIMDK_INSTALL_DIR=/path/to/aimdk_v1.1.0/install
+export AIMDK_INSTALL_DIR=/path/to/aimdk_v1.1.0/install   # optional if at ../aimdk_v1.1.0/install
 source ./deploy/env.sh
 cd deploy
 PYTHONNOUSERSITE=1 colcon build
@@ -39,15 +40,20 @@ PYTHONNOUSERSITE=1 colcon build
 
 ## Sim2Sim Testing (with External AimRT MuJoCo Simulator)
 
+Always launch via `start_sim.sh` / `start_real.sh` (they set `AIMRT_CFG_PATH` and `PLUGIN_INSTALL_DIR` automatically before invoking `ros2 launch rl_controllers x2_control.launch.py`):
+
 ```bash
 # Terminal 1: launch your external AimRT MuJoCo simulator for X2 Ultra
+
 # Terminal 2: launch X2Studio controller (loads models/walk/policy.onnx by default)
+export AIMDK_INSTALL_DIR=/path/to/aimdk_v1.1.0/install   # optional if at ../aimdk_v1.1.0/install
 ./deploy/scripts/start_sim.sh
 
 # Optional: test an alternate checkpoint without copying files
 ./deploy/scripts/start_sim.sh policy_path:=/path/to/custom_policy.onnx
 
 # Terminal 3: launch GUI teleop (or publish /cmd_vel directly)
+export AIMDK_INSTALL_DIR=/path/to/aimdk_v1.1.0/install   # optional if at ../aimdk_v1.1.0/install
 source ./deploy/env.sh
 python3 ./deploy/scripts/joy_interface.py
 ```
@@ -57,11 +63,13 @@ FSM sequence: **`Start / Stop Control`** (`DEFAULT -> LIE`) -> **`Mode Switch`**
 ## Real Robot Testing (Off-board, Tethered Safety Harness Required)
 
 1. Connect Ethernet (`10.0.1.2/24` on host, `10.0.1.40` on X2 Ultra) and stop onboard `mc` via `ssh agi@10.0.1.40 "aima em stop-app mc"`.
-2. Launch controller & GUI:
+2. Launch controller & GUI (set `AIMDK_INSTALL_DIR` in each terminal if not at `../aimdk_v1.1.0/install`):
    ```bash
+   export AIMDK_INSTALL_DIR=/path/to/aimdk_v1.1.0/install
    ./deploy/scripts/start_real.sh
    ```
    ```bash
+   export AIMDK_INSTALL_DIR=/path/to/aimdk_v1.1.0/install
    source ./deploy/env.sh
    export ROS_LOCALHOST_ONLY=0
    export FASTRTPS_DEFAULT_PROFILES_FILE="$X2STUDIO_ROOT/deploy/ros_dds_configuration.xml"

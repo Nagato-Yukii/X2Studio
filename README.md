@@ -26,12 +26,14 @@ A single 23-DoF locomotion policy (**390-dim actor input -> 23-dim joint positio
 ## Quickstart
 
 ```bash
+export ISAACLAB_ROOT=/path/to/isaaclab3_1   # optional if placed at ../isaaclab3_1
 source ./env.sh
+uv pip install --python "$VIRTUAL_ENV/bin/python" --no-deps -e ./train/rl  # first time only
 
 # Verify task registration
 isaaclab list_envs --keyword X2
 
-# Train from scratch
+# Train from scratch (use --num_envs 512 on 8 GB GPUs)
 isaaclab train --rl_library rsl_rl --task X2-Walk-v0 \
     --num_envs 4096 --max_iterations 6000 physics=newton_mjwarp
 
@@ -47,6 +49,8 @@ isaaclab play --rl_library rsl_rl --task X2-Walk-v0 --checkpoint latest --viz ne
 # Run verification test suite
 python train/rl/tests/test_walk.py
 ```
+
+For ROS 2 Sim2Sim / real-robot test deployment (run in a **separate shell** without the RL Python 3.12 venv), see [`deploy/README.md`](deploy/README.md).
 
 ## Contributors
 

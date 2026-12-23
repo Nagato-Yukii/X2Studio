@@ -7,6 +7,12 @@
 _DEPLOY_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 export X2STUDIO_ROOT="$(cd "${_DEPLOY_DIR}/.." && pwd)"
 
+if [ -n "${VIRTUAL_ENV:-}" ]; then
+    echo "[X2Studio deploy] ERROR: Active Python venv detected (${VIRTUAL_ENV})." >&2
+    echo "  ROS 2 Humble requires system Python 3.10; run 'deactivate' or open a fresh terminal first." >&2
+    return 1 2>/dev/null || exit 1
+fi
+
 if [ ! -f /opt/ros/humble/setup.bash ]; then
     echo "[X2Studio deploy] ERROR: /opt/ros/humble/setup.bash not found (ROS 2 Humble required)." >&2
     return 1 2>/dev/null || exit 1
