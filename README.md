@@ -52,6 +52,24 @@ python train/rl/tests/test_walk.py
 
 For ROS 2 Sim2Sim / real-robot test deployment (run in a **separate shell** without the RL Python 3.12 venv), see [`deploy/README.md`](deploy/README.md).
 
+## References
+
+### Repositories
+
+- [Isaac Lab (`v3.1.0`)](https://github.com/isaac-sim/IsaacLab) — `MDP2RLEnv`, Newton MJWarp physics backend, and CUDA Graph execution.
+- [RSL-RL](https://github.com/leggedrobotics/rsl_rl) — On-policy PPO runner, empirical observation normalization, and mirror-loss symmetry.
+- [mjlab](https://github.com/mujocolab/mjlab) — Flat, compositional, agent-friendly RL workspace philosophy.
+- [unitree_rl_lab](https://github.com/unitreerobotics/unitree_rl_lab) — Humanoid locomotion reward shaping, lateral stability regularization, and push randomization.
+- [whole_body_tracking (BeyondMimic)](https://github.com/HybridRobotics/whole_body_tracking) — Armature-based 2nd-order PD / action-scale parameterization and joint velocity limit handling.
+- [Link-U-OS/rl_deploy](https://github.com/Link-U-OS/rl_deploy) — ROS 2 `ros2_control` hardware abstraction (`legged_system`) and safety FSM (`rl_controllers`) adapted in `deploy/`.
+- [AimRT](https://github.com/AimRT/AimRT) & [AgibotTech](https://github.com/AgibotTech) ([AimDK X2 Docs](https://x2-aimdk.agibot.com/)) — ROS 2 transport middleware, `aimdk_msgs` protocol, and AgiBot X2 Ultra platform resources.
+
+### Papers
+
+- **SuperSONIC** — *SuperSONIC: Scaling and Unifying Perceptive Skills for Humanoid Loco-manipulation*, NVIDIA GEAR Lab ([Project Page](https://nvlabs.github.io/SuperSONIC/)). Inspired the Per-Task Critics multi-task architecture and diagram style.
+- **BeyondMimic** — *BeyondMimic: From Motion Tracking to Versatile Humanoid Control via Guided Diffusion* ([arXiv:2508.08241](https://arxiv.org/abs/2508.08241)). Informed the actuator PD / action-scale formulation and soft/hard joint velocity limits.
+- **DreamWaQ** — *DreamWaQ: Learning Robust Quadrupedal Locomotion With Implicit Terrain Imagination via Deep Reinforcement Learning* ([arXiv:2301.10602](https://arxiv.org/abs/2301.10602)). Informed the asymmetric actor-critic with auxiliary velocity estimation from proprioceptive history.
+
 ## Contributors
 
 - **Nagato-Yukii**

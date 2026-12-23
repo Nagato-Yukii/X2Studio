@@ -52,6 +52,24 @@ python train/rl/tests/test_walk.py
 
 ROS 2 仿真（Sim2Sim）与真机测试部署请见 [`deploy/README.md`](deploy/README.md)（请在**独立终端**中运行，避免与训练侧 Python 3.12 虚拟环境混用）。
 
+## 参考
+
+### 开源仓库
+
+- [Isaac Lab (`v3.1.0`)](https://github.com/isaac-sim/IsaacLab) — 提供 `MDP2RLEnv`、Newton MJWarp 物理后端与 CUDA Graph 捕获框架。
+- [RSL-RL](https://github.com/leggedrobotics/rsl_rl) — 提供 On-policy PPO 训练器、经验观测归一化与矢状面镜像对称损失扩展。
+- [mjlab](https://github.com/mujocolab/mjlab) — 启发了扁平化、组合式、对 Agent 友好的 RL 工程组织风格。
+- [unitree_rl_lab](https://github.com/unitreerobotics/unitree_rl_lab) — 参考了人形机器人全向步态奖励整形、横向稳定正则与外推随机化设计。
+- [whole_body_tracking (BeyondMimic)](https://github.com/HybridRobotics/whole_body_tracking) — 参考了基于转子惯量的二阶 PD / `action_scale` 参数化与关节速度软硬限位处理。
+- [Link-U-OS/rl_deploy](https://github.com/Link-U-OS/rl_deploy) — `deploy/` 中的 ROS 2 `ros2_control` 硬件抽象层（`legged_system`）与安全状态机框架（`rl_controllers`）基于其精简适配。
+- [AimRT](https://github.com/AimRT/AimRT) 与 [AgibotTech](https://github.com/AgibotTech)（[AimDK X2 文档](https://x2-aimdk.agibot.com/)）— 提供 ROS 2 通信中间件、`aimdk_msgs` 协议与智元 X2 Ultra 平台资源。
+
+### 参考论文
+
+- **SuperSONIC** — *SuperSONIC: Scaling and Unifying Perceptive Skills for Humanoid Loco-manipulation*, NVIDIA GEAR Lab（[项目主页](https://nvlabs.github.io/SuperSONIC/)）：启发了分任务独立 Critic（Per-Task Critics）多任务训练范式与架构图风格。
+- **BeyondMimic** — *BeyondMimic: From Motion Tracking to Versatile Humanoid Control via Guided Diffusion*（[arXiv:2508.08241](https://arxiv.org/abs/2508.08241)）：参考了执行器 PD / 动作缩放公式与关节速度护栏设计。
+- **DreamWaQ** — *DreamWaQ: Learning Robust Quadrupedal Locomotion With Implicit Terrain Imagination via Deep Reinforcement Learning*（[arXiv:2301.10602](https://arxiv.org/abs/2301.10602)）：参考了基于本体感知历史的非对称 Actor-Critic 隐式速度估计思路。
+
 ## 贡献者
 
 - **Nagato-Yukii**
