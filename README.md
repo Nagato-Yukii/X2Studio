@@ -2,6 +2,14 @@
 
 Locomotion RL training workspace for **AgiBot X2 Ultra (31-DoF)** targeting **Isaac Lab `v3.1.0`** (`MDP2RLEnv` + `newton_mjwarp` + RSL-RL).
 
+## Supported Models
+
+| Model | Summary | Checkpoint |
+| --- | --- | --- |
+| `walk` (`X2-Walk-v0`) | 平地全向行走、稳站与拉手跟走，真机可行 | [`models/walk/policy.onnx`](models/walk/policy.onnx) |
+
+![X2-Walk-v0 Network Architecture](docs/walk_architecture.png)
+
 ## Directory Layout
 
 ```text
@@ -19,6 +27,7 @@ X2Studio/
 │   │   └── scripts/             # Verified CLI training & evaluation commands
 │   └── mani/                    # Placeholder for future manipulation / loco-mani
 ├── deploy/                      # Placeholder for future Sim2Sim / Sim2Real deployment
+├── docs/                        # Architecture diagrams and documentation assets
 ├── models/walk/                 # Curated standalone ONNX + deploy_manifest.yaml bundle
 ├── BENCHMARK.md                 # Verified IsaacLab + MuJoCo Sim2Sim metrics
 └── env.sh                       # Activates external Isaac Lab v3.1.0 venv
