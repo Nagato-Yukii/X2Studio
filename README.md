@@ -66,9 +66,9 @@ For ROS 2 Sim2Sim / real-robot test deployment (run in a **separate shell** with
 
 ### Papers
 
-- **SuperSONIC** — *SuperSONIC: Scaling and Unifying Perceptive Skills for Humanoid Loco-manipulation*, NVIDIA GEAR Lab ([Project Page](https://nvlabs.github.io/SuperSONIC/)). Inspired the Per-Task Critics multi-task architecture and diagram style.
+- **SuperSONIC** — *SuperSONIC: Scaling and Unifying Perceptive Skills for Humanoid Loco-manipulation*, NVIDIA GEAR Lab ([Project Page](https://nvlabs.github.io/SuperSONIC/)). Inspired the Per-Task Critics multi-task architecture, auxiliary reconstruction module, and diagram style.
 - **BeyondMimic** — *BeyondMimic: From Motion Tracking to Versatile Humanoid Control via Guided Diffusion* ([arXiv:2508.08241](https://arxiv.org/abs/2508.08241)). Informed the actuator PD / action-scale formulation and soft/hard joint velocity limits.
-- **DreamWaQ** — *DreamWaQ: Learning Robust Quadrupedal Locomotion With Implicit Terrain Imagination via Deep Reinforcement Learning* ([arXiv:2301.10602](https://arxiv.org/abs/2301.10602)). Informed the asymmetric actor-critic with auxiliary velocity estimation from proprioceptive history.
+- **DreamWaQ** — *DreamWaQ: Learning Robust Quadrupedal Locomotion With Implicit Terrain Imagination via Deep Reinforcement Learning* ([arXiv:2301.10602](https://arxiv.org/abs/2301.10602)). Inspired the auxiliary velocity estimation from proprioceptive history.
 
 ## Contributors
 

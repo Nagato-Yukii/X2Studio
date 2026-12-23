@@ -66,9 +66,9 @@ ROS 2 仿真（Sim2Sim）与真机测试部署请见 [`deploy/README.md`](deploy
 
 ### 参考论文
 
-- **SuperSONIC** — *SuperSONIC: Scaling and Unifying Perceptive Skills for Humanoid Loco-manipulation*, NVIDIA GEAR Lab（[项目主页](https://nvlabs.github.io/SuperSONIC/)）：启发了分任务独立 Critic（Per-Task Critics）多任务训练范式与架构图风格。
+- **SuperSONIC** — *SuperSONIC: Scaling and Unifying Perceptive Skills for Humanoid Loco-manipulation*, NVIDIA GEAR Lab（[项目主页](https://nvlabs.github.io/SuperSONIC/)）：启发了分任务独立 Critic（Per-Task Critics）多任务架构、训练期辅助重建模块（reconstructed module）与架构图风格。
 - **BeyondMimic** — *BeyondMimic: From Motion Tracking to Versatile Humanoid Control via Guided Diffusion*（[arXiv:2508.08241](https://arxiv.org/abs/2508.08241)）：参考了执行器 PD / 动作缩放公式与关节速度护栏设计。
-- **DreamWaQ** — *DreamWaQ: Learning Robust Quadrupedal Locomotion With Implicit Terrain Imagination via Deep Reinforcement Learning*（[arXiv:2301.10602](https://arxiv.org/abs/2301.10602)）：参考了基于本体感知历史的非对称 Actor-Critic 隐式速度估计思路。
+- **DreamWaQ** — *DreamWaQ: Learning Robust Quadrupedal Locomotion With Implicit Terrain Imagination via Deep Reinforcement Learning*（[arXiv:2301.10602](https://arxiv.org/abs/2301.10602)）：启发了基于本体感知历史的辅助速度估计思路。
 
 ## 贡献者
 
