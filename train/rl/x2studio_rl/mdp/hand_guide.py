@@ -265,6 +265,7 @@ def _hand_pull_force_compute(
     mode_both = is_pull & (u_mode >= c_right)
     pure_steer = mode_both & (u_pure_steer < p_both_pure_steer)
 
+    # Zero planar net force for pure two-hand steering (retains mild vertical fz perturbation).
     both_fx = torch.where(pure_steer, zeros, fx)
     both_fy = torch.where(pure_steer, zeros, fy)
     both_fdiff = torch.where(pure_steer, torch.where(steer_sign < 0.5, -steer_mag, steer_mag), f_diff)

@@ -623,6 +623,9 @@ void LeggedSystemHardware::aimrtInit(){
     std::bind(&LeggedSystemHardware::headStateCallback, this, std::placeholders::_1));
   if (!ret) { throw std::runtime_error("Subscribe to '/aima/hal/joint/head/state' failed"); }
 
+  // On X2 Ultra, '/aima/hal/imu/torso/state' is physically mounted on the pelvis (frame_id: base_link,
+  // below the 3 waist DoFs), distinct from '/aima/hal/imu/chest/state' on torso_link. This matches the
+  // pelvis root IMU used during RL training.
   aimrtImuSubscriber_ = module_handle_.GetChannelHandle().GetSubscriber("/aima/hal/imu/torso/state");
   if (!aimrtImuSubscriber_) {
     throw std::runtime_error("Get subscriber for '/aima/hal/imu/torso/state' failed");
@@ -803,15 +806,12 @@ hardware_interface::return_type LeggedSystemHardware::write(const rclcpp::Time& 
     headJointCommand_.joints[i].damping   = writeKdArray_[LeggedSystemHardware::kLegDof + LeggedSystemHardware::kWaistDof + LeggedSystemHardware::kArmDof + i];
   }
 
-  // Publish all four command topics
+  // Publish all four command topics (position/PD setpoints; lower-level actuator firmware / simulator enforces effort limits)
   aimrtLegCmdPublisherProxy_->Publish(legJointCommand_);
   aimrtArmCmdPublisherProxy_->Publish(armJointCommand_);
   aimrtWaistCmdPublisherProxy_->Publish(waistJointCommand_);
   aimrtHeadCmdPublisherProxy_->Publish(headJointCommand_);
 
-  if (!firstReceiveArmState || !firstReceiveWaistState || !firstReceiveHeadState) {
-    aimrtArmCmdPublisherProxy_->Publish(armJointCommand_);
-  }
   // Debug: estimated torque for monitoring
 
   for (int i = 0; i < kTotalDof; ++i) {

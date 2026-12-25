@@ -14,12 +14,12 @@ Locomotion RL training workspace for **AgiBot X2 Ultra (31-DoF)** targeting **Is
 
 ### (1) `walk` (`X2-Walk-v0`)
 
-A single 23-DoF locomotion policy (**390-dim actor input -> 23-dim joint position target**, 8 passive wrist/head joints in pure damping `Kp=0, Kd=1.5`) trained via Asymmetric Multi-Task PPO:
+A single 23-DoF locomotion policy (**390-dim actor input -> 23-dim normalized actions** mapped via `default_pos + action_scale * action`, with 8 passive wrist/head joints in pure damping `Kp=0, Kd=1.5`) trained via Asymmetric Multi-Task PPO:
 
 - **Omnidirectional velocity tracking + quiet standing** (`70%` of envs): tracks `[vx, vy, wz]` over `vx ∈ [-0.8, 1.0] m/s`, `vy ∈ [-0.35, 0.35] m/s`, `wz ∈ [-1.0, 1.0] rad/s` (including dedicated in-place yaw sampling), with natural double-support first-contact `feet_air_time`, soft-landing shaping, and dual-threshold stepping gates for quiet standing and smooth walk-to-stop.
 - **Zero-command hand-guided compliance** (`30%` of envs): with `velocity_commands = [0, 0, 0]`, sustained wrist forces past a `14 N` deadband map through a sagittally symmetric heading-aligning + two-hand steering admittance model (straight pull walks straight, diagonal pull turns naturally toward the pull, two-hand differential steers in place). Without any task ID or force sensor, the actor infers human pull intent from proprioceptive history via an auxiliary 3D effective-velocity head (`aux_vel_head`, dropped at ONNX export).
 - **Per-task independent critics + joint advantage normalization**: `critic_cmd` (415 dims) and `critic_pull` (426 dims, with privileged hand-force features) maintain fully isolated weights, normalizers, and gradient clipping while normalizing GAE advantages jointly across all environments and both tasks.
-- **Full CUDA Graph capture**: sustained wrist forces use Newton `permanent_wrench_composer` with pre-capture initialization (`env.is_captured == True`).
+- **CUDA Graph-captured env stepping**: sustained wrist forces use Newton `permanent_wrench_composer` with pre-capture initialization (`env.is_captured == True`).
 
 ![X2-Walk-v0 Network Architecture](docs/walk_architecture.png)
 
@@ -39,9 +39,6 @@ isaaclab train --rl_library rsl_rl --task X2-Walk-v0 \
 
 # Visualize a checkpoint
 isaaclab play --rl_library rsl_rl --task X2-Walk-v0 --checkpoint latest --viz newton
-
-# Run verification test suite
-python train/rl/tests/test_walk.py
 ```
 
 For ROS 2 Sim2Sim / real-robot test deployment (run in a **separate shell** without the RL Python 3.12 venv), see [`deploy/README.md`](deploy/README.md).

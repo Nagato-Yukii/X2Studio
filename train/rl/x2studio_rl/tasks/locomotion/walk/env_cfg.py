@@ -14,8 +14,8 @@ Multi-task formulation:
     ``velocity_commands = [0, 0, 0]`` on hand-pull worlds).
   - Sustained world-frame forces on ``left_wrist_roll_link`` / ``right_wrist_roll_link`` via
     Newton ``permanent_wrench_composer`` with smooth 0.24 s ramps (100% CUDA-graph capturable).
-  - Planar translation + sagittally symmetric eccentric-torque yaw admittance maps hand force
-    into ``effective_target_velocity = [vx_eff, vy_eff, wz_eff]``.
+  - Planar translation + sagittally symmetric heading-aligning lateral yaw + two-hand
+    differential steering admittance maps hand force into ``effective_target_velocity = [vx_eff, vy_eff, wz_eff]``.
 """
 
 from __future__ import annotations

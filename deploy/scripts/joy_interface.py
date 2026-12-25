@@ -16,7 +16,7 @@ from std_msgs.msg import Float32
 
 MAX_VX_FWD = 1.0
 MAX_VX_BACK = 0.8
-MAX_VY = 0.5
+MAX_VY = 0.30
 MAX_WZ = 1.0
 
 

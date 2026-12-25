@@ -43,7 +43,7 @@ _HISTORY_GROUP_LAYOUTS: dict[str, tuple[tuple[str, int], ...]] = {
 }
 
 # Single-frame privileged groups:
-# hand_pull_priv (11): [mask_l, mask_r, F_l_yaw(3)/35, F_r_yaw(3)/35, vx_eff, vy_eff, wz_eff]
+# hand_pull_priv (11): [mask_l, mask_r, F_l_yaw(3)/48, F_r_yaw(3)/48, vx_eff, vy_eff, wz_eff]
 # task_meta (4):       [task_id, vx_target, vy_target, wz_target]
 _PRIV_PERM = (1, 0, 5, 6, 7, 2, 3, 4, 8, 9, 10)
 _PRIV_SIGN = (1.0, 1.0, 1.0, -1.0, 1.0, 1.0, -1.0, 1.0, 1.0, -1.0, -1.0)

@@ -1,5 +1,5 @@
-asset_path: /home/suzumiyaharuhi/Desktop/X2_URDF-v1.3.0/x2_ultra_simple_collision.urdf
-usd_dir: /home/suzumiyaharuhi/Desktop/X2Studio/robot_specs/assets/x2_ultra
+asset_path: x2_ultra_simple_collision.urdf
+usd_dir: robot_specs/assets/x2_ultra
 usd_file_name: x2_ultra_simple_collision/x2_ultra_simple_collision.usda
 force_usd_conversion: true
 make_instanceable: true

@@ -76,9 +76,10 @@ command_limits:
     wz_limits_radps:
     - -0.8
     - 0.8
-  note: Walking command sampling excludes sqrt(vx^2+vy^2) < 0.1 and |wz| < 0.1. At
-    deploy time, if sqrt(vx^2+vy^2) < 0.05 and |wz| < 0.05, zero out command to [0,
-    0, 0] to enable quiet standing and zero-command hand-guided compliance.
+  note: Walking command sampling excludes sqrt(vx^2+vy^2) < 0.1 and |wz| < 0.1, with
+    15% dedicated pure in-place yaw samples (vx=vy=0, |wz| in [0.20, 1.0]). At deploy
+    time, if sqrt(vx^2+vy^2) < 0.05 and |wz| < 0.05, zero out command to [0, 0, 0] to
+    enable quiet standing and zero-command hand-guided compliance.
 observation:
   total_dim: 390
   frame_dim: 78

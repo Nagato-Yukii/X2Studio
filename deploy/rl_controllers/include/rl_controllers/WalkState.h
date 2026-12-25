@@ -92,7 +92,7 @@ class WalkState {
   float dof_vel_scale_{0.05F};
   float cmd_vx_min_{-0.8F};
   float cmd_vx_max_{1.0F};
-  float cmd_vy_max_{0.5F};
+  float cmd_vy_max_{0.30F};
   float cmd_wz_max_{1.0F};
   float cmd_deadzone_{0.05F};
   int decimation_{10};

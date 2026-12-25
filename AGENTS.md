@@ -27,7 +27,6 @@ Engineering rules for maintaining a clean, `mjlab`-style, agent-friendly RL work
   ```bash
   source ./env.sh
   isaaclab list_envs --keyword X2
-  python train/rl/tests/test_walk.py
   git diff --check
   ```
 

@@ -14,12 +14,12 @@
 
 ### (1) `walk`（`X2-Walk-v0`）
 
-单一 23-DoF 行走策略（**390 维 Actor 输入 -> 23 维关节位置目标**，其余 8 个手腕与头部被动关节采用纯阻尼 `Kp=0, Kd=1.5`），基于非对称多任务 PPO 训练：
+单一 23-DoF 行走策略（**390 维 Actor 输入 -> 23 维归一化动作**，经 `default_pos + action_scale * action` 映射为关节位置目标；其余 8 个手腕与头部被动关节采用纯阻尼 `Kp=0, Kd=1.5`），基于非对称多任务 PPO 训练：
 
 - **全向速度跟踪与原地稳站**（`70%` 环境）：跟踪 `[vx, vy, wz]`，范围覆盖 `vx ∈ [-0.8, 1.0] m/s`、`vy ∈ [-0.35, 0.35] m/s`、`wz ∈ [-1.0, 1.0] rad/s`（含独立原地转圈采样），配合允许自然双支撑重合的首触 `feet_air_time`、轻落脚奖励与双阈值迈步门控，实现低晃动自然步态与零原地踏步。
 - **零指令拉手柔顺跟走**（`30%` 环境）：在 `velocity_commands = [0, 0, 0]` 下，超过 `14 N` 死区的持续手腕外力经矢状面对称的朝向对齐 + 双手差动转向导纳模型映射为等效速度（直拉直走、斜前拉自然边走边转向、双手一推一拉原地转向）。Actor 不接收任务 ID 或力传感器输入，通过本体感知历史与训练期 3D 等效速度辅助头（`aux_vel_head`，导出 ONNX 时移除）隐式推断拉动意图。
 - **分任务独立 Critic + 跨任务联合优势归一化**：`critic_cmd`（415 维）与 `critic_pull`（426 维，含特权手部外力特征）拥有完全独立的网络权重、归一化器与梯度裁剪，并在全部环境与双任务间统一归一化 GAE 优势。
-- **全流程 CUDA Graph 捕获**：持续手部外力通过 Newton `permanent_wrench_composer` 配合预初始化实现（`env.is_captured == True`）。
+- **环境步进 CUDA Graph 捕获**：持续手部外力通过 Newton `permanent_wrench_composer` 配合预初始化实现（`env.is_captured == True`）。
 
 ![X2-Walk-v0 网络架构](docs/walk_architecture.png)
 
@@ -39,9 +39,6 @@ isaaclab train --rl_library rsl_rl --task X2-Walk-v0 \
 
 # 可视化评估权重
 isaaclab play --rl_library rsl_rl --task X2-Walk-v0 --checkpoint latest --viz newton
-
-# 运行回归测试套件
-python train/rl/tests/test_walk.py
 ```
 
 ROS 2 仿真（Sim2Sim）与真机测试部署请见 [`deploy/README.md`](deploy/README.md)（请在**独立终端**中运行，避免与训练侧 Python 3.12 虚拟环境混用）。

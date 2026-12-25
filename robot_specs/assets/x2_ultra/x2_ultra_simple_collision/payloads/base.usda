@@ -4,8 +4,7 @@
         string creator = "URDF USD Converter v0.3.4"
     }
     defaultPrim = "tn__x2t25_W8"
-    doc = """Generated from Composed Stage of root layer /home/suzumiyaharuhi/Desktop/X2Studio/robot_specs/assets/x2_ultra/x2_ultra_simple_collision/.asset-transformer-hao00966/payloads/base.usd
-"""
+    doc = """Generated from composed X2 Ultra URDF USD stage"""
     endTimeCode = 1000000
     kilogramsPerUnit = 1
     metersPerUnit = 1

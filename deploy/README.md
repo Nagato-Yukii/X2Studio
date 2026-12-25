@@ -60,6 +60,12 @@ python3 ./deploy/scripts/joy_interface.py
 
 FSM sequence: **`Start / Stop Control`** (`DEFAULT -> LIE`) -> **`Mode Switch`** (`LIE -> STAND`) -> **`Enter Walk Mode`** (`STAND -> WALK`) -> **`Position Control`** (`WALK -> STAND`).
 
+Supported deploy command clamps (`x2_walk.yaml` / `joy_interface.py`): `vx ∈ [-0.8, 1.0] m/s`, `vy ∈ [-0.30, 0.30] m/s`, `wz ∈ [-1.0, 1.0] rad/s`, with zero-command deadzone `0.05` (commands below `0.05` snap to `[0, 0, 0]` for quiet standing and hand-guided compliance).
+
+Hardware notes:
+- **Pelvis IMU**: `legged_system` subscribes to `/aima/hal/imu/torso/state`, which on X2 Ultra is physically mounted on the pelvis (`frame_id: base_link`, below the waist joints; distinct from `/aima/hal/imu/chest/state`), matching training root observations.
+- **Effort limiting**: `WalkState` outputs joint position targets plus `Kp`/`Kd` setpoints; final actuator torque clamping is enforced by the lower-level robot firmware or MuJoCo simulator.
+
 ## Real Robot Testing (Off-board, Tethered Safety Harness Required)
 
 1. Connect Ethernet (`10.0.1.2/24` on host, `10.0.1.40` on X2 Ultra) and stop onboard `mc` via `ssh agi@10.0.1.40 "aima em stop-app mc"`.

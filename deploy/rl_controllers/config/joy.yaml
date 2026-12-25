@@ -9,11 +9,11 @@ joy_teleop:
       axis_mappings:
         linear-x:
           axis: 1           # 在输入此摇杆发送消息
-          scale: 2.4
+          scale: 0.8
           offset: 0
         linear-y:
           axis: 0
-          scale: 1.5
+          scale: 0.3
           offset: 0
         angular-z:
           axis: 3

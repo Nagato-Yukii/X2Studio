@@ -4,7 +4,7 @@ Architecture:
   1. **Actor** (:class:`AuxVelActorModel`):
      - Consumes the unified 390-dim ``policy`` observation group (zero task ID, zero force sensor).
      - Keeps ``obs_normalizer``, ``mlp`` (``[512, 256, 128] -> 23``), and ``distribution`` state-dict
-       keys identical to standard ``MLPModel`` for optional pretrained warm-starting.
+       keys compatible with standard ``MLPModel`` for seamless export and tooling reuse.
      - Adds a side linear head ``aux_vel_head: 128 -> 3`` tapped from the penultimate hidden layer
        to predict effective target velocity ``[vx_eff, vy_eff, wz_eff]``.
      - ``as_jit()`` / ``as_onnx()`` drop ``aux_vel_head`` automatically, exporting an exact

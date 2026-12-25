@@ -502,7 +502,7 @@ def _soft_landing_torch(
     step_dt: float,
     force_threshold: float = 1.0,
     min_air_time: float = 0.02,
-    impact_force_ref: float = 350.0,
+    impact_force_ref: float = 310.0,
     impact_window_s: float = 0.06,
 ) -> torch.Tensor:
     samples_per_s = ground_force_history.shape[1] / step_dt

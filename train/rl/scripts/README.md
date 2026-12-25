@@ -21,14 +21,12 @@ isaaclab train --rl_library rsl_rl --task X2-Walk-v0 \
     --checkpoint latest physics=newton_mjwarp
 
 # Or resume from an explicit checkpoint path
+RUN_DIR=2026-12-24_07-51-42_natural_walk_turn_pull
 isaaclab train --rl_library rsl_rl --task X2-Walk-v0 \
-    --checkpoint logs/rsl_rl/x2_walk_ppo/<run_dir>/model_7999.pt physics=newton_mjwarp
+    --checkpoint "logs/rsl_rl/x2_walk_ppo/${RUN_DIR}/model_7999.pt" physics=newton_mjwarp
 
 # Play / visualize a checkpoint
 isaaclab play --rl_library rsl_rl --task X2-Walk-v0 --checkpoint latest --viz newton
-
-# Run local verification tests
-python train/rl/tests/test_walk.py
 ```
 
 On an 8 GB VRAM GPU (e.g. RTX 4060 Laptop), start with `--num_envs 256`–`512`; on a 16 GB GPU (e.g. RTX 5070 Ti), `--num_envs 8194` uses ~8.2 GB VRAM at ~96k steps/s.
