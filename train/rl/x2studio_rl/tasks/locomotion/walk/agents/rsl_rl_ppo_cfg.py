@@ -33,12 +33,8 @@ class MultiTaskAuxPpoAlgorithmCfg(RslRlPpoAlgorithmCfg):
 
     class_name: str = "x2studio_rl.algo.multi_task_ppo:MultiTaskAuxPPO"
     aux_vel_loss_coef: float = 0.5
-    aux_vel_warmup_iters: int = 100
     max_learning_rate: float = 1.0e-3
     task_meta_group: str = "task_meta"
-    # Optional path to a pretrained single-critic walk checkpoint for warm-starting actor + critic_cmd.
-    warm_start_checkpoint: str | None = None
-    warm_start_init_std: float | None = 0.55
 
 
 X2_WALK_SYMMETRY_CFG = RslRlSymmetryCfg(
@@ -53,8 +49,8 @@ X2_WALK_SYMMETRY_CFG = RslRlSymmetryCfg(
 @configclass
 class X2WalkPPORunnerCfg(RslRlOnPolicyRunnerCfg):
     num_steps_per_env = 24
-    max_iterations = 6000
-    save_interval = 100
+    max_iterations = 8000
+    save_interval = 200
     experiment_name = "x2_walk_ppo"
     obs_groups = {
         "actor": ["policy"],
@@ -66,7 +62,7 @@ class X2WalkPPORunnerCfg(RslRlOnPolicyRunnerCfg):
         hidden_dims=[512, 256, 128],
         activation="elu",
         obs_normalization=True,
-        distribution_cfg=RslRlMLPModelCfg.GaussianDistributionCfg(init_std=0.55),
+        distribution_cfg=RslRlMLPModelCfg.GaussianDistributionCfg(init_std=1.0),
         aux_vel_dim=3,
     )
     critic: DualTaskCriticModelCfg = DualTaskCriticModelCfg(
@@ -83,7 +79,7 @@ class X2WalkPPORunnerCfg(RslRlOnPolicyRunnerCfg):
         entropy_coef=0.008,
         num_learning_epochs=5,
         num_mini_batches=4,
-        learning_rate=5.0e-4,
+        learning_rate=1.0e-3,
         schedule="adaptive",
         gamma=0.99,
         lam=0.95,
@@ -91,10 +87,7 @@ class X2WalkPPORunnerCfg(RslRlOnPolicyRunnerCfg):
         max_grad_norm=1.0,
         normalize_advantage_per_mini_batch=False,
         aux_vel_loss_coef=0.5,
-        aux_vel_warmup_iters=100,
         max_learning_rate=1.0e-3,
         task_meta_group="task_meta",
-        warm_start_checkpoint=None,
-        warm_start_init_std=0.55,
         symmetry_cfg=X2_WALK_SYMMETRY_CFG,
     )

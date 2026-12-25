@@ -92,63 +92,14 @@ def _is_cmd_active_torch(command: torch.Tensor, lin_threshold: float, ang_thresh
 
 
 @wp.func
-def _curriculum_bounds_wp(
-    initial_lin_vel_x: wp.vec2f,
-    limit_lin_vel_x: wp.vec2f,
-    initial_lin_vel_y: wp.vec2f,
-    limit_lin_vel_y: wp.vec2f,
-    initial_ang_vel_z: wp.vec2f,
-    limit_ang_vel_z: wp.vec2f,
-    lin_delta: float,
-    ang_delta: float,
-):
-    dl = wp.max(lin_delta, 0.0)
-    da = wp.max(ang_delta, 0.0)
-    vx_lo = wp.max(initial_lin_vel_x[0] - dl, limit_lin_vel_x[0])
-    vx_hi = wp.min(initial_lin_vel_x[1] + dl, limit_lin_vel_x[1])
-    vy_lo = wp.max(initial_lin_vel_y[0] - dl, limit_lin_vel_y[0])
-    vy_hi = wp.min(initial_lin_vel_y[1] + dl, limit_lin_vel_y[1])
-    wz_lo = wp.max(initial_ang_vel_z[0] - da, limit_ang_vel_z[0])
-    wz_hi = wp.min(initial_ang_vel_z[1] + da, limit_ang_vel_z[1])
-    return vx_lo, vx_hi, vy_lo, vy_hi, wz_lo, wz_hi
-
-
-def _curriculum_bounds_torch(
-    lin_delta: torch.Tensor,
-    ang_delta: torch.Tensor,
-    *,
-    initial_lin_vel_x: tuple[float, float],
-    limit_lin_vel_x: tuple[float, float],
-    initial_lin_vel_y: tuple[float, float],
-    limit_lin_vel_y: tuple[float, float],
-    initial_ang_vel_z: tuple[float, float],
-    limit_ang_vel_z: tuple[float, float],
-):
-    dl = lin_delta.clamp(min=0.0)
-    da = ang_delta.clamp(min=0.0)
-    vx_lo = (initial_lin_vel_x[0] - dl).clamp(min=limit_lin_vel_x[0])
-    vx_hi = (initial_lin_vel_x[1] + dl).clamp(max=limit_lin_vel_x[1])
-    vy_lo = (initial_lin_vel_y[0] - dl).clamp(min=limit_lin_vel_y[0])
-    vy_hi = (initial_lin_vel_y[1] + dl).clamp(max=limit_lin_vel_y[1])
-    wz_lo = (initial_ang_vel_z[0] - da).clamp(min=limit_ang_vel_z[0])
-    wz_hi = (initial_ang_vel_z[1] + da).clamp(max=limit_ang_vel_z[1])
-    return vx_lo, vx_hi, vy_lo, vy_hi, wz_lo, wz_hi
-
-
-@wp.func
 def _is_real_vel_in_range(
     root_link_pose_w: wp.array(dtype=wp.transformf),
     root_com_vel_w: wp.array(dtype=wp.spatial_vectorf),
     command: wp.array2d(dtype=float),
-    lin_delta: wp.array(dtype=float),
-    ang_delta: wp.array(dtype=float),
     world: int,
-    initial_lin_vel_x: wp.vec2f,
-    limit_lin_vel_x: wp.vec2f,
-    initial_lin_vel_y: wp.vec2f,
-    limit_lin_vel_y: wp.vec2f,
-    initial_ang_vel_z: wp.vec2f,
-    limit_ang_vel_z: wp.vec2f,
+    lin_vel_x: wp.vec2f,
+    lin_vel_y: wp.vec2f,
+    ang_vel_z: wp.vec2f,
     min_lin_speed: float,
     min_ang_speed: float,
     zero_cmd_min_lin_speed: float,
@@ -156,11 +107,6 @@ def _is_real_vel_in_range(
     cmd_lin_threshold: float,
     cmd_ang_threshold: float,
 ) -> bool:
-    dl = lin_delta[world]
-    da = ang_delta[world]
-    if not wp.isfinite(dl) or not wp.isfinite(da):
-        return False
-
     cmd_vx = command[world, 0]
     cmd_vy = command[world, 1]
     cmd_wz = command[world, 2]
@@ -174,17 +120,6 @@ def _is_real_vel_in_range(
     vy = vel_yaw[1]
     wz = wp.spatial_bottom(root_com_vel_w[world])[2]
 
-    vx_lo, vx_hi, vy_lo, vy_hi, wz_lo, wz_hi = _curriculum_bounds_wp(
-        initial_lin_vel_x,
-        limit_lin_vel_x,
-        initial_lin_vel_y,
-        limit_lin_vel_y,
-        initial_ang_vel_z,
-        limit_ang_vel_z,
-        dl,
-        da,
-    )
-
     cmd_active = (
         wp.sqrt(cmd_vx * cmd_vx + cmd_vy * cmd_vy) >= cmd_lin_threshold or wp.abs(cmd_wz) >= cmd_ang_threshold
     )
@@ -193,7 +128,14 @@ def _is_real_vel_in_range(
 
     # Planar speed is yaw invariant; test it before rotation to preserve the exact boundary.
     outside_deadzone = wp.sqrt(linear[0] * linear[0] + linear[1] * linear[1]) >= req_lin or wp.abs(wz) >= req_ang
-    in_bounds = vx >= vx_lo and vx <= vx_hi and vy >= vy_lo and vy <= vy_hi and wz >= wz_lo and wz <= wz_hi
+    in_bounds = (
+        vx >= lin_vel_x[0]
+        and vx <= lin_vel_x[1]
+        and vy >= lin_vel_y[0]
+        and vy <= lin_vel_y[1]
+        and wz >= ang_vel_z[0]
+        and wz <= ang_vel_z[1]
+    )
     return outside_deadzone and in_bounds
 
 
@@ -201,15 +143,10 @@ def _is_real_vel_in_range_torch(
     root_link_pose_w: torch.Tensor,
     root_com_vel_w: torch.Tensor,
     command: torch.Tensor,
-    lin_delta: torch.Tensor,
-    ang_delta: torch.Tensor,
     *,
-    initial_lin_vel_x: tuple[float, float],
-    limit_lin_vel_x: tuple[float, float],
-    initial_lin_vel_y: tuple[float, float],
-    limit_lin_vel_y: tuple[float, float],
-    initial_ang_vel_z: tuple[float, float],
-    limit_ang_vel_z: tuple[float, float],
+    lin_vel_x: tuple[float, float],
+    lin_vel_y: tuple[float, float],
+    ang_vel_z: tuple[float, float],
     min_lin_speed: float = 0.1,
     min_ang_speed: float = 0.1,
     zero_cmd_min_lin_speed: float = 0.3,
@@ -223,17 +160,6 @@ def _is_real_vel_in_range_torch(
     vy = vel_yaw[:, 1]
     wz = root_com_vel_w[:, 5]
 
-    vx_lo, vx_hi, vy_lo, vy_hi, wz_lo, wz_hi = _curriculum_bounds_torch(
-        lin_delta,
-        ang_delta,
-        initial_lin_vel_x=initial_lin_vel_x,
-        limit_lin_vel_x=limit_lin_vel_x,
-        initial_lin_vel_y=initial_lin_vel_y,
-        limit_lin_vel_y=limit_lin_vel_y,
-        initial_ang_vel_z=initial_ang_vel_z,
-        limit_ang_vel_z=limit_ang_vel_z,
-    )
-
     cmd_finite = torch.isfinite(command).all(dim=-1)
     cmd_active = _is_cmd_active_torch(command, cmd_lin_threshold, cmd_ang_threshold)
     req_lin = torch.where(cmd_active, min_lin_speed, zero_cmd_min_lin_speed)
@@ -242,8 +168,15 @@ def _is_real_vel_in_range_torch(
     outside_deadzone = (
         torch.sqrt(root_com_vel_w[:, 0].square() + root_com_vel_w[:, 1].square()) >= req_lin
     ) | (wz.abs() >= req_ang)
-    in_bounds = (vx >= vx_lo) & (vx <= vx_hi) & (vy >= vy_lo) & (vy <= vy_hi) & (wz >= wz_lo) & (wz <= wz_hi)
-    return torch.isfinite(lin_delta) & torch.isfinite(ang_delta) & cmd_finite & outside_deadzone & in_bounds
+    in_bounds = (
+        (vx >= lin_vel_x[0])
+        & (vx <= lin_vel_x[1])
+        & (vy >= lin_vel_y[0])
+        & (vy <= lin_vel_y[1])
+        & (wz >= ang_vel_z[0])
+        & (wz <= ang_vel_z[1])
+    )
+    return cmd_finite & outside_deadzone & in_bounds
 
 
 # ---------------------------------------------------------------------------
@@ -269,81 +202,41 @@ mark_episode_reset = Term(
 
 
 # ---------------------------------------------------------------------------
-# curriculum_velocity_command (Unitree-style 3-axis delta bounds + deadzone exclusion)
+# deadzone_velocity_command (stateless 3-axis velocity sampling excluding deadzone)
 # ---------------------------------------------------------------------------
 
 
 @wp.func
-def _curriculum_velocity_command(
+def _deadzone_velocity_command(
     world: int,
     command: wp.array2d(dtype=float),
     standing_env: wp.array2d(dtype=float),
-    reset_flag: wp.array(dtype=float),
-    lin_delta: wp.array(dtype=float),
-    ang_delta: wp.array(dtype=float),
-    lin_track_sum: wp.array(dtype=float),
-    ang_track_sum: wp.array(dtype=float),
-    lin_baseline_sum: wp.array(dtype=float),
-    ang_baseline_sum: wp.array(dtype=float),
-    skip_update: wp.array(dtype=float),
-    initial_lin_vel_x: wp.vec2f,
-    limit_lin_vel_x: wp.vec2f,
-    initial_lin_vel_y: wp.vec2f,
-    limit_lin_vel_y: wp.vec2f,
-    initial_ang_vel_z: wp.vec2f,
-    limit_ang_vel_z: wp.vec2f,
+    lin_vel_x: wp.vec2f,
+    lin_vel_y: wp.vec2f,
+    ang_vel_z: wp.vec2f,
     deadzone: float,
-    max_episode_steps: float,
-    lin_promote_threshold: float,
-    ang_promote_threshold: float,
-    baseline_margin: float,
-    delta_step: float,
-    max_lin_delta: float,
-    max_ang_delta: float,
+    rel_pure_yaw: float,
+    pure_yaw_min: float,
     rng: wp.int32,
 ):
-    is_reset = reset_flag[world] > 0.5
-    if is_reset:
-        # Standing envs never accumulate track/baseline sums, so promotion only triggers on finished walking episodes.
-        # Run promotion BEFORE the new standing_env early return so a finished walking episode still gets credit.
-        # Require beating BOTH the absolute threshold and the zero-velocity baseline + margin so a motionless policy
-        # cannot promote on low-amplitude Stage 1 commands (e.g. wz in [-0.5, 0.5] scores ~0.651 at real wz=0).
-        margin = baseline_margin * max_episode_steps
-        if (
-            lin_track_sum[world] > lin_promote_threshold * max_episode_steps
-            and lin_track_sum[world] > lin_baseline_sum[world] + margin
-        ):
-            lin_delta[world] = wp.min(lin_delta[world] + delta_step, max_lin_delta)
-        if (
-            ang_track_sum[world] > ang_promote_threshold * max_episode_steps
-            and ang_track_sum[world] > ang_baseline_sum[world] + margin
-        ):
-            ang_delta[world] = wp.min(ang_delta[world] + delta_step, max_ang_delta)
-        lin_track_sum[world] = 0.0
-        ang_track_sum[world] = 0.0
-        lin_baseline_sum[world] = 0.0
-        ang_baseline_sum[world] = 0.0
-        skip_update[world] = 0.0
-    else:
-        # Mid-episode resample overwrites command right before update runs; skip that mismatched step.
-        skip_update[world] = 1.0
-
     if standing_env[world, 0] > 0.5:
         command[world, 0] = 0.0
         command[world, 1] = 0.0
         command[world, 2] = 0.0
         return
 
-    vx_lo, vx_hi, vy_lo, vy_hi, wz_lo, wz_hi = _curriculum_bounds_wp(
-        initial_lin_vel_x,
-        limit_lin_vel_x,
-        initial_lin_vel_y,
-        limit_lin_vel_y,
-        initial_ang_vel_z,
-        limit_ang_vel_z,
-        lin_delta[world],
-        ang_delta[world],
-    )
+    if wp.randf(wp.rand_init(rng, 48), 0.0, 1.0) < rel_pure_yaw:
+        min_w = wp.max(deadzone, pure_yaw_min)
+        u_sign = wp.randf(wp.rand_init(rng, 49), 0.0, 1.0)
+        u_mag = wp.randf(wp.rand_init(rng, 50), 0.0, 1.0)
+        if u_sign < 0.5:
+            wz_only = -min_w + (ang_vel_z[0] + min_w) * u_mag
+        else:
+            wz_only = min_w + (ang_vel_z[1] - min_w) * u_mag
+        command[world, 0] = 0.0
+        command[world, 1] = 0.0
+        command[world, 2] = wz_only
+        return
 
     accepted = bool(False)
     vx = float(0.0)
@@ -353,9 +246,9 @@ def _curriculum_velocity_command(
         u0 = wp.randf(wp.rand_init(rng, 3 * attempt + 0), 0.0, 1.0)
         u1 = wp.randf(wp.rand_init(rng, 3 * attempt + 1), 0.0, 1.0)
         u2 = wp.randf(wp.rand_init(rng, 3 * attempt + 2), 0.0, 1.0)
-        cand_vx = vx_lo + (vx_hi - vx_lo) * u0
-        cand_vy = vy_lo + (vy_hi - vy_lo) * u1
-        cand_wz = wz_lo + (wz_hi - wz_lo) * u2
+        cand_vx = lin_vel_x[0] + (lin_vel_x[1] - lin_vel_x[0]) * u0
+        cand_vy = lin_vel_y[0] + (lin_vel_y[1] - lin_vel_y[0]) * u1
+        cand_wz = ang_vel_z[0] + (ang_vel_z[1] - ang_vel_z[0]) * u2
         valid = wp.sqrt(cand_vx * cand_vx + cand_vy * cand_vy) >= deadzone or wp.abs(cand_wz) >= deadzone
         if not accepted:
             vx = cand_vx
@@ -366,129 +259,40 @@ def _curriculum_velocity_command(
 
     if not accepted:
         if vx >= 0.0:
-            vx = wp.min(wp.max(vx, deadzone), vx_hi)
+            vx = wp.min(wp.max(vx, deadzone), lin_vel_x[1])
         else:
-            vx = wp.max(wp.min(vx, -deadzone), vx_lo)
+            vx = wp.max(wp.min(vx, -deadzone), lin_vel_x[0])
 
     command[world, 0] = vx
     command[world, 1] = vy
     command[world, 2] = wz
 
 
-@wp.func
-def _curriculum_velocity_command_update(
-    world: int,
-    command: wp.array2d(dtype=float),
-    root_link_pose_w: wp.array(dtype=wp.transformf),
-    root_com_vel_w: wp.array(dtype=wp.spatial_vectorf),
-    standing_env: wp.array2d(dtype=float),
-    lin_track_sum: wp.array(dtype=float),
-    ang_track_sum: wp.array(dtype=float),
-    lin_baseline_sum: wp.array(dtype=float),
-    ang_baseline_sum: wp.array(dtype=float),
-    skip_update: wp.array(dtype=float),
-    lin_std: float,
-    ang_std: float,
-):
-    if skip_update[world] > 0.5:
-        skip_update[world] = 0.0
-        return
-    if standing_env[world, 0] > 0.5:
-        return
-
-    quat = yaw_quat_wp(wp.transform_get_rotation(root_link_pose_w[world]))
-    vel = wp.quat_rotate_inv(quat, wp.spatial_top(root_com_vel_w[world]))
-    cx = command[world, 0]
-    cy = command[world, 1]
-    cw = command[world, 2]
-    ex = cx - vel[0]
-    ey = cy - vel[1]
-    lin_err_sq = ex * ex + ey * ey
-    lin_cmd_sq = cx * cx + cy * cy
-    ang_err = cw - wp.spatial_bottom(root_com_vel_w[world])[2]
-    ang_err_sq = ang_err * ang_err
-    ang_cmd_sq = cw * cw
-    inv_lin_var = 1.0 / (lin_std * lin_std)
-    inv_ang_var = 1.0 / (ang_std * ang_std)
-    if wp.isfinite(lin_err_sq) and wp.isfinite(lin_cmd_sq):
-        lin_track_sum[world] = lin_track_sum[world] + wp.exp(-lin_err_sq * inv_lin_var)
-        lin_baseline_sum[world] = lin_baseline_sum[world] + wp.exp(-lin_cmd_sq * inv_lin_var)
-    if wp.isfinite(ang_err_sq) and wp.isfinite(ang_cmd_sq):
-        ang_track_sum[world] = ang_track_sum[world] + wp.exp(-ang_err_sq * inv_ang_var)
-        ang_baseline_sum[world] = ang_baseline_sum[world] + wp.exp(-ang_cmd_sq * inv_ang_var)
-
-
-def _curriculum_velocity_command_torch(
+def _deadzone_velocity_command_torch(
     mask: torch.Tensor,
     command: torch.Tensor,
     standing_env: torch.Tensor,
-    reset_flag: torch.Tensor,
-    lin_delta: torch.Tensor,
-    ang_delta: torch.Tensor,
-    lin_track_sum: torch.Tensor,
-    ang_track_sum: torch.Tensor,
-    lin_baseline_sum: torch.Tensor,
-    ang_baseline_sum: torch.Tensor,
-    skip_update: torch.Tensor,
     rng: torch.Tensor,
     *,
-    initial_lin_vel_x: tuple[float, float],
-    limit_lin_vel_x: tuple[float, float],
-    initial_lin_vel_y: tuple[float, float],
-    limit_lin_vel_y: tuple[float, float],
-    initial_ang_vel_z: tuple[float, float],
-    limit_ang_vel_z: tuple[float, float],
+    lin_vel_x: tuple[float, float],
+    lin_vel_y: tuple[float, float],
+    ang_vel_z: tuple[float, float],
     deadzone: float = 0.1,
-    max_episode_steps: float = 1000.0,
-    lin_promote_threshold: float = 0.72,
-    ang_promote_threshold: float = 0.52,
-    baseline_margin: float = 0.05,
-    delta_step: float = 0.1,
-    max_lin_delta: float = 0.4,
-    max_ang_delta: float = 0.5,
+    rel_pure_yaw: float = 0.15,
+    pure_yaw_min: float = 0.20,
 ) -> None:
-    is_reset = mask & (reset_flag > 0.5)
-    margin = baseline_margin * max_episode_steps
-    promote_lin = (
-        is_reset
-        & (lin_track_sum > lin_promote_threshold * max_episode_steps)
-        & (lin_track_sum > lin_baseline_sum + margin)
-    )
-    promote_ang = (
-        is_reset
-        & (ang_track_sum > ang_promote_threshold * max_episode_steps)
-        & (ang_track_sum > ang_baseline_sum + margin)
-    )
-    lin_delta.copy_(torch.where(promote_lin, (lin_delta + delta_step).clamp(max=max_lin_delta), lin_delta))
-    ang_delta.copy_(torch.where(promote_ang, (ang_delta + delta_step).clamp(max=max_ang_delta), ang_delta))
-    lin_track_sum.copy_(torch.where(is_reset, torch.zeros_like(lin_track_sum), lin_track_sum))
-    ang_track_sum.copy_(torch.where(is_reset, torch.zeros_like(ang_track_sum), ang_track_sum))
-    lin_baseline_sum.copy_(torch.where(is_reset, torch.zeros_like(lin_baseline_sum), lin_baseline_sum))
-    ang_baseline_sum.copy_(torch.where(is_reset, torch.zeros_like(ang_baseline_sum), ang_baseline_sum))
-    skip_update.copy_(torch.where(mask, torch.where(is_reset, 0.0, 1.0), skip_update))
-
-    vx_lo, vx_hi, vy_lo, vy_hi, wz_lo, wz_hi = _curriculum_bounds_torch(
-        lin_delta,
-        ang_delta,
-        initial_lin_vel_x=initial_lin_vel_x,
-        limit_lin_vel_x=limit_lin_vel_x,
-        initial_lin_vel_y=initial_lin_vel_y,
-        limit_lin_vel_y=limit_lin_vel_y,
-        initial_ang_vel_z=initial_ang_vel_z,
-        limit_ang_vel_z=limit_ang_vel_z,
-    )
-
-    accepted = torch.zeros(command.shape[0], dtype=torch.bool, device=command.device)
-    vx = torch.zeros_like(lin_delta)
-    vy = torch.zeros_like(lin_delta)
-    wz = torch.zeros_like(lin_delta)
+    n = command.shape[0]
+    accepted = torch.zeros(n, dtype=torch.bool, device=command.device)
+    vx = torch.zeros(n, dtype=command.dtype, device=command.device)
+    vy = torch.zeros(n, dtype=command.dtype, device=command.device)
+    wz = torch.zeros(n, dtype=command.dtype, device=command.device)
     for attempt in range(16):
         u0 = uniform(rng, 0.0, 1.0, offset=3 * attempt + 0)
         u1 = uniform(rng, 0.0, 1.0, offset=3 * attempt + 1)
         u2 = uniform(rng, 0.0, 1.0, offset=3 * attempt + 2)
-        cand_vx = vx_lo + (vx_hi - vx_lo) * u0
-        cand_vy = vy_lo + (vy_hi - vy_lo) * u1
-        cand_wz = wz_lo + (wz_hi - wz_lo) * u2
+        cand_vx = lin_vel_x[0] + (lin_vel_x[1] - lin_vel_x[0]) * u0
+        cand_vy = lin_vel_y[0] + (lin_vel_y[1] - lin_vel_y[0]) * u1
+        cand_wz = ang_vel_z[0] + (ang_vel_z[1] - ang_vel_z[0]) * u2
         valid = (torch.sqrt(cand_vx * cand_vx + cand_vy * cand_vy) >= deadzone) | (cand_wz.abs() >= deadzone)
         take = ~accepted
         vx = torch.where(take, cand_vx, vx)
@@ -498,10 +302,23 @@ def _curriculum_velocity_command_torch(
 
     pushed_vx = torch.where(
         vx >= 0.0,
-        vx.clamp(min=deadzone).minimum(vx_hi),
-        vx.clamp(max=-deadzone).maximum(vx_lo),
+        vx.clamp(min=deadzone, max=lin_vel_x[1]),
+        vx.clamp(min=lin_vel_x[0], max=-deadzone),
     )
     vx = torch.where(accepted, vx, pushed_vx)
+
+    is_pure_yaw = uniform(rng, 0.0, 1.0, offset=48) < rel_pure_yaw
+    min_w = max(float(deadzone), float(pure_yaw_min))
+    u_sign = uniform(rng, 0.0, 1.0, offset=49)
+    u_mag = uniform(rng, 0.0, 1.0, offset=50)
+    wz_only = torch.where(
+        u_sign < 0.5,
+        -min_w + (ang_vel_z[0] + min_w) * u_mag,
+        min_w + (ang_vel_z[1] - min_w) * u_mag,
+    )
+    vx = torch.where(is_pure_yaw, torch.zeros_like(vx), vx)
+    vy = torch.where(is_pure_yaw, torch.zeros_like(vy), vy)
+    wz = torch.where(is_pure_yaw, wz_only, wz)
 
     vel = torch.stack([vx, vy, wz], dim=-1)
     is_standing = standing_env[:, 0] > 0.5
@@ -509,69 +326,14 @@ def _curriculum_velocity_command_torch(
     command.copy_(torch.where(mask[:, None], vel, command))
 
 
-def _curriculum_velocity_command_update_torch(
-    mask: torch.Tensor | None,
-    command: torch.Tensor,
-    root_link_pose_w: torch.Tensor,
-    root_com_vel_w: torch.Tensor,
-    standing_env: torch.Tensor,
-    lin_track_sum: torch.Tensor,
-    ang_track_sum: torch.Tensor,
-    lin_baseline_sum: torch.Tensor,
-    ang_baseline_sum: torch.Tensor,
-    skip_update: torch.Tensor,
-    *,
-    lin_std: float = 0.35,
-    ang_std: float = 0.40,
-) -> None:
-    active = torch.ones_like(skip_update, dtype=torch.bool) if mask is None else mask
-    skip = active & (skip_update > 0.5)
-    accum = active & ~skip & (standing_env[:, 0] <= 0.5)
-
-    quat = math_utils.yaw_quat(root_link_pose_w[:, 3:7])
-    vel = math_utils.quat_apply_inverse(quat, root_com_vel_w[:, :3])
-    lin_err_sq = (command[:, :2] - vel[:, :2]).square().sum(dim=-1)
-    lin_cmd_sq = command[:, :2].square().sum(dim=-1)
-    ang_err_sq = (command[:, 2] - root_com_vel_w[:, 5]).square()
-    ang_cmd_sq = command[:, 2].square()
-    inv_lin_var = 1.0 / (lin_std * lin_std)
-    inv_ang_var = 1.0 / (ang_std * ang_std)
-    lin_valid = accum & torch.isfinite(lin_err_sq) & torch.isfinite(lin_cmd_sq)
-    ang_valid = accum & torch.isfinite(ang_err_sq) & torch.isfinite(ang_cmd_sq)
-
-    lin_track_sum.copy_(torch.where(lin_valid, lin_track_sum + torch.exp(-lin_err_sq * inv_lin_var), lin_track_sum))
-    lin_baseline_sum.copy_(
-        torch.where(lin_valid, lin_baseline_sum + torch.exp(-lin_cmd_sq * inv_lin_var), lin_baseline_sum)
-    )
-    ang_track_sum.copy_(torch.where(ang_valid, ang_track_sum + torch.exp(-ang_err_sq * inv_ang_var), ang_track_sum))
-    ang_baseline_sum.copy_(
-        torch.where(ang_valid, ang_baseline_sum + torch.exp(-ang_cmd_sq * inv_ang_var), ang_baseline_sum)
-    )
-    skip_update.copy_(torch.where(skip, torch.zeros_like(skip_update), skip_update))
-
-
-curriculum_velocity_command = Term(
-    torch=Implementation(
-        compute=_curriculum_velocity_command_torch,
-        update=_curriculum_velocity_command_update_torch,
-    ),
-    warp=Implementation(
-        compute=_curriculum_velocity_command,
-        update=_curriculum_velocity_command_update,
-    ),
+deadzone_velocity_command = Term(
+    torch=_deadzone_velocity_command_torch,
+    warp=_deadzone_velocity_command,
     shape=("worlds", 3),
-    state={
-        "lin_delta": State(persistent=True, checkpoint=True),
-        "ang_delta": State(persistent=True, checkpoint=True),
-        "lin_track_sum": State(persistent=True),
-        "ang_track_sum": State(persistent=True),
-        "lin_baseline_sum": State(persistent=True),
-        "ang_baseline_sum": State(persistent=True),
-        "skip_update": State(persistent=True),
-    },
+    params={"deadzone": 0.1, "rel_pure_yaw": 0.15, "pure_yaw_min": 0.20},
     random=True,
 )
-"""Progressive 3-axis velocity command excluding ``deadzone`` around zero, with self-contained Unitree-style curriculum."""
+"""Stateless 3-axis velocity command excluding ``deadzone`` around zero, with dedicated pure-yaw slice (zeros on ``standing_env``)."""
 
 
 # ---------------------------------------------------------------------------
@@ -776,7 +538,7 @@ soft_landing = Term(
 
 
 # ---------------------------------------------------------------------------
-# feet_air_time_omni_biped
+# feet_air_time_omni_biped (first-contact impulse allowing natural double-support)
 # ---------------------------------------------------------------------------
 
 
@@ -785,20 +547,20 @@ def _feet_air_time_omni_biped(
     world: int,
     current_air_time: wp.array2d(dtype=float),
     current_contact_time: wp.array2d(dtype=float),
+    last_air_time: wp.array2d(dtype=float),
     root_link_pose_w: wp.array(dtype=wp.transformf),
     root_com_vel_w: wp.array(dtype=wp.spatial_vectorf),
     command: wp.array2d(dtype=float),
-    lin_delta: wp.array(dtype=float),
-    ang_delta: wp.array(dtype=float),
     body_ids: wp.array(dtype=wp.int32),
-    threshold: float,
+    step_dt: float,
+    target_air_time: float,
+    air_time_std: float,
+    min_air_time: float,
+    max_air_time: float,
     overstay_scale: float,
-    initial_lin_vel_x: wp.vec2f,
-    limit_lin_vel_x: wp.vec2f,
-    initial_lin_vel_y: wp.vec2f,
-    limit_lin_vel_y: wp.vec2f,
-    initial_ang_vel_z: wp.vec2f,
-    limit_ang_vel_z: wp.vec2f,
+    lin_vel_x: wp.vec2f,
+    lin_vel_y: wp.vec2f,
+    ang_vel_z: wp.vec2f,
     min_lin_speed: float,
     min_ang_speed: float,
     zero_cmd_min_lin_speed: float,
@@ -810,15 +572,10 @@ def _feet_air_time_omni_biped(
         root_link_pose_w,
         root_com_vel_w,
         command,
-        lin_delta,
-        ang_delta,
         world,
-        initial_lin_vel_x,
-        limit_lin_vel_x,
-        initial_lin_vel_y,
-        limit_lin_vel_y,
-        initial_ang_vel_z,
-        limit_ang_vel_z,
+        lin_vel_x,
+        lin_vel_y,
+        ang_vel_z,
         min_lin_speed,
         min_ang_speed,
         zero_cmd_min_lin_speed,
@@ -827,45 +584,47 @@ def _feet_air_time_omni_biped(
         cmd_ang_threshold,
     )
 
-    contacts = int(0)
-    min_duration = threshold
+    inv_var = 1.0 / (air_time_std * air_time_std)
+    reward = float(0.0)
     overstay = float(0.0)
-    valid_feet = bool(True)
     for k in range(body_ids.shape[0]):
         body = body_ids[k]
         air_time = current_air_time[world, body]
-        if not wp.isfinite(air_time):
-            air_time = 0.0
+        if wp.isfinite(air_time):
+            overstay += wp.max(air_time - max_air_time, 0.0)
         contact_time = current_contact_time[world, body]
-        if not wp.isfinite(contact_time):
-            valid_feet = False
-            contact_time = 0.0
-        in_contact = contact_time > 0.0
-        contacts += int(in_contact)
-        min_duration = wp.min(min_duration, wp.where(in_contact, contact_time, air_time))
-        overstay += wp.max(air_time - threshold, 0.0)
-    reward = wp.where(active and valid_feet and contacts == 1, min_duration, 0.0)
+        prev_air = last_air_time[world, body]
+        if (
+            active
+            and wp.isfinite(contact_time)
+            and wp.isfinite(prev_air)
+            and contact_time > 0.0
+            and contact_time < step_dt + 1.0e-5
+            and prev_air >= min_air_time
+        ):
+            dt_err = prev_air - target_air_time
+            reward += wp.exp(-(dt_err * dt_err) * inv_var)
     return reward - wp.max(overstay_scale, 0.0) * overstay
 
 
 def _feet_air_time_omni_biped_torch(
     current_air_time: torch.Tensor,
     current_contact_time: torch.Tensor,
+    last_air_time: torch.Tensor,
     root_link_pose_w: torch.Tensor,
     root_com_vel_w: torch.Tensor,
     command: torch.Tensor,
-    lin_delta: torch.Tensor,
-    ang_delta: torch.Tensor,
     body_ids: torch.Tensor,
     *,
-    threshold: float,
-    overstay_scale: float,
-    initial_lin_vel_x: tuple[float, float],
-    limit_lin_vel_x: tuple[float, float],
-    initial_lin_vel_y: tuple[float, float],
-    limit_lin_vel_y: tuple[float, float],
-    initial_ang_vel_z: tuple[float, float],
-    limit_ang_vel_z: tuple[float, float],
+    step_dt: float,
+    target_air_time: float = 0.26,
+    air_time_std: float = 0.08,
+    min_air_time: float = 0.10,
+    max_air_time: float = 0.32,
+    overstay_scale: float = 0.15,
+    lin_vel_x: tuple[float, float],
+    lin_vel_y: tuple[float, float],
+    ang_vel_z: tuple[float, float],
     min_lin_speed: float = 0.1,
     min_ang_speed: float = 0.1,
     zero_cmd_min_lin_speed: float = 0.3,
@@ -877,23 +636,18 @@ def _feet_air_time_omni_biped_torch(
     air_time = current_air_time.index_select(1, b_ids)
     air_time = torch.where(torch.isfinite(air_time), air_time, 0.0)
     contact_time = current_contact_time.index_select(1, b_ids)
-    valid_feet = torch.isfinite(contact_time).all(dim=1)
-    contact_time = torch.where(torch.isfinite(contact_time), contact_time, 0.0)
-    in_contact = contact_time > 0.0
-    mode_time = torch.where(in_contact, contact_time, air_time)
-    single_stance = in_contact.sum(dim=1) == 1
+    prev_air = last_air_time.index_select(1, b_ids)
+    valid_contact = torch.isfinite(contact_time) & torch.isfinite(prev_air)
+    first_contact = valid_contact & (contact_time > 0.0) & (contact_time < step_dt + 1.0e-5) & (prev_air >= min_air_time)
+    prev_air_safe = torch.where(first_contact, prev_air, target_air_time)
+    gauss = torch.exp(-((prev_air_safe - target_air_time) ** 2) / (air_time_std * air_time_std))
     active = _is_real_vel_in_range_torch(
         root_link_pose_w,
         root_com_vel_w,
         command,
-        lin_delta,
-        ang_delta,
-        initial_lin_vel_x=initial_lin_vel_x,
-        limit_lin_vel_x=limit_lin_vel_x,
-        initial_lin_vel_y=initial_lin_vel_y,
-        limit_lin_vel_y=limit_lin_vel_y,
-        initial_ang_vel_z=initial_ang_vel_z,
-        limit_ang_vel_z=limit_ang_vel_z,
+        lin_vel_x=lin_vel_x,
+        lin_vel_y=lin_vel_y,
+        ang_vel_z=ang_vel_z,
         min_lin_speed=min_lin_speed,
         min_ang_speed=min_ang_speed,
         zero_cmd_min_lin_speed=zero_cmd_min_lin_speed,
@@ -901,8 +655,8 @@ def _feet_air_time_omni_biped_torch(
         cmd_lin_threshold=cmd_lin_threshold,
         cmd_ang_threshold=cmd_ang_threshold,
     )
-    reward = torch.where(active & valid_feet & single_stance, mode_time.amin(dim=1).clamp(max=threshold), 0.0)
-    overstay = (air_time - threshold).clamp(min=0.0).sum(dim=1)
+    reward = torch.where(active[:, None] & first_contact, gauss, 0.0).sum(dim=1)
+    overstay = (air_time - max_air_time).clamp(min=0.0).sum(dim=1)
     return reward - max(overstay_scale, 0.0) * overstay
 
 
@@ -910,7 +664,7 @@ feet_air_time_omni_biped = Term(
     torch=_feet_air_time_omni_biped_torch,
     warp=_feet_air_time_omni_biped,
 )
-"""Reward single stance when measured velocity is in the active range outside the deadzone; always penalize overstay."""
+"""Reward natural swing duration at touchdown (allowing double-support overlap); always penalize prolonged air stay."""
 
 
 # ---------------------------------------------------------------------------
@@ -927,20 +681,15 @@ def _feet_clearance_swing(
     root_link_pose_w: wp.array(dtype=wp.transformf),
     root_com_vel_w: wp.array(dtype=wp.spatial_vectorf),
     command: wp.array2d(dtype=float),
-    lin_delta: wp.array(dtype=float),
-    ang_delta: wp.array(dtype=float),
     body_ids: wp.array(dtype=wp.int32),
     aligned_sensor_ids: wp.array(dtype=float),
     target_clearance: float,
     std: float,
     tanh_mult: float,
     force_threshold: float,
-    initial_lin_vel_x: wp.vec2f,
-    limit_lin_vel_x: wp.vec2f,
-    initial_lin_vel_y: wp.vec2f,
-    limit_lin_vel_y: wp.vec2f,
-    initial_ang_vel_z: wp.vec2f,
-    limit_ang_vel_z: wp.vec2f,
+    lin_vel_x: wp.vec2f,
+    lin_vel_y: wp.vec2f,
+    ang_vel_z: wp.vec2f,
     min_lin_speed: float,
     min_ang_speed: float,
     zero_cmd_min_lin_speed: float,
@@ -952,15 +701,10 @@ def _feet_clearance_swing(
         root_link_pose_w,
         root_com_vel_w,
         command,
-        lin_delta,
-        ang_delta,
         world,
-        initial_lin_vel_x,
-        limit_lin_vel_x,
-        initial_lin_vel_y,
-        limit_lin_vel_y,
-        initial_ang_vel_z,
-        limit_ang_vel_z,
+        lin_vel_x,
+        lin_vel_y,
+        ang_vel_z,
         min_lin_speed,
         min_ang_speed,
         zero_cmd_min_lin_speed,
@@ -998,20 +742,15 @@ def _feet_clearance_swing_torch(
     root_link_pose_w: torch.Tensor,
     root_com_vel_w: torch.Tensor,
     command: torch.Tensor,
-    lin_delta: torch.Tensor,
-    ang_delta: torch.Tensor,
     body_ids: torch.Tensor,
     aligned_sensor_ids: torch.Tensor,
     *,
     target_clearance: float,
     std: float,
     tanh_mult: float,
-    initial_lin_vel_x: tuple[float, float],
-    limit_lin_vel_x: tuple[float, float],
-    initial_lin_vel_y: tuple[float, float],
-    limit_lin_vel_y: tuple[float, float],
-    initial_ang_vel_z: tuple[float, float],
-    limit_ang_vel_z: tuple[float, float],
+    lin_vel_x: tuple[float, float],
+    lin_vel_y: tuple[float, float],
+    ang_vel_z: tuple[float, float],
     force_threshold: float = 1.0,
     min_lin_speed: float = 0.1,
     min_ang_speed: float = 0.1,
@@ -1035,14 +774,9 @@ def _feet_clearance_swing_torch(
         root_link_pose_w,
         root_com_vel_w,
         command,
-        lin_delta,
-        ang_delta,
-        initial_lin_vel_x=initial_lin_vel_x,
-        limit_lin_vel_x=limit_lin_vel_x,
-        initial_lin_vel_y=initial_lin_vel_y,
-        limit_lin_vel_y=limit_lin_vel_y,
-        initial_ang_vel_z=initial_ang_vel_z,
-        limit_ang_vel_z=limit_ang_vel_z,
+        lin_vel_x=lin_vel_x,
+        lin_vel_y=lin_vel_y,
+        ang_vel_z=ang_vel_z,
         min_lin_speed=min_lin_speed,
         min_ang_speed=min_ang_speed,
         zero_cmd_min_lin_speed=zero_cmd_min_lin_speed,

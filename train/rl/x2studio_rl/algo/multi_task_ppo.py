@@ -25,8 +25,6 @@ Architecture:
 
 from __future__ import annotations
 
-import math
-from pathlib import Path
 from typing import Any
 
 import torch
@@ -41,19 +39,6 @@ from rsl_rl.models import MLPModel
 from rsl_rl.modules import HiddenState
 from rsl_rl.storage import RolloutStorage
 from rsl_rl.utils import resolve_class, resolve_obs_groups, unpad_trajectories
-
-
-def _resolve_checkpoint_path(path_str: str) -> Path:
-    """Resolve an absolute or repo-relative checkpoint path."""
-    path = Path(path_str).expanduser()
-    if path.is_absolute() or path.exists():
-        return path
-    # Resolve relative to X2Studio repo root (4 levels up from .../train/rl/x2studio_rl/algo/multi_task_ppo.py)
-    repo_root = Path(__file__).resolve().parents[4]
-    candidate = repo_root / path
-    if candidate.exists():
-        return candidate
-    return path
 
 
 class AuxVelActorModel(MLPModel):
@@ -226,7 +211,7 @@ class DualTaskCriticModel(nn.Module):
 
 
 class MultiTaskAuxPPO(PPO):
-    """PPO with cross-task joint advantage normalization, dual per-task critics, and aux velocity MSE."""
+    """Single-stage PPO with cross-task joint advantage normalization, dual per-task critics, and aux velocity MSE."""
 
     def __init__(
         self,
@@ -235,11 +220,8 @@ class MultiTaskAuxPPO(PPO):
         storage: RolloutStorage,
         *args: Any,
         aux_vel_loss_coef: float = 0.5,
-        aux_vel_warmup_iters: int = 100,
         max_learning_rate: float = 1.0e-3,
         task_meta_group: str = "task_meta",
-        warm_start_checkpoint: str | None = None,
-        warm_start_init_std: float | None = 0.55,
         **kwargs: Any,
     ) -> None:
         if kwargs.get("normalize_advantage_per_mini_batch", False):
@@ -249,64 +231,8 @@ class MultiTaskAuxPPO(PPO):
             )
         super().__init__(actor, critic, storage, *args, **kwargs)
         self.aux_vel_loss_coef = float(aux_vel_loss_coef)
-        self.aux_vel_warmup_iters = max(int(aux_vel_warmup_iters), 0)
         self.max_learning_rate = float(max_learning_rate)
         self.task_meta_group = str(task_meta_group)
-        self.warm_start_checkpoint = warm_start_checkpoint
-        self.warm_start_init_std = warm_start_init_std
-        self._update_step = 0
-        self._warm_started = False
-        self._loaded_from_checkpoint = False
-
-    def apply_warm_start(self) -> None:
-        """Load the configured pretrained checkpoint once for a fresh training run."""
-        if self._warm_started or self._loaded_from_checkpoint or not self.warm_start_checkpoint:
-            return
-        self._load_warm_start(self.warm_start_checkpoint, self.warm_start_init_std)
-        self._warm_started = True
-
-    def train_mode(self) -> None:
-        self.apply_warm_start()
-        super().train_mode()
-
-    def _load_warm_start(self, ckpt_path_str: str, init_std: float | None) -> None:
-        """Warm-start actor trunk + normalizer + critic_cmd from a pretrained single-critic walk checkpoint."""
-        ckpt_path = _resolve_checkpoint_path(ckpt_path_str)
-        if not ckpt_path.is_file():
-            raise FileNotFoundError(
-                f"MultiTaskAuxPPO warm_start_checkpoint not found: {ckpt_path_str!r} (resolved: {ckpt_path})."
-            )
-        ckpt = torch.load(ckpt_path, weights_only=False, map_location=self.device)
-        if "actor_state_dict" not in ckpt or "critic_state_dict" not in ckpt:
-            raise KeyError(
-                f"Warm-start checkpoint {ckpt_path} must contain 'actor_state_dict' and 'critic_state_dict'."
-            )
-
-        missing, unexpected = self._raw_actor.load_state_dict(ckpt["actor_state_dict"], strict=False)
-        bad_missing = [k for k in missing if not k.startswith("aux_vel_head.")]
-        if unexpected or bad_missing:
-            raise RuntimeError(
-                f"Warm-start actor mismatch from {ckpt_path}: missing={missing}, unexpected={unexpected}"
-            )
-
-        if init_std is not None and self._raw_actor.distribution is not None:
-            dist = self._raw_actor.distribution
-            if hasattr(dist, "std_param"):
-                with torch.no_grad():
-                    dist.std_param.fill_(float(init_std))
-            elif hasattr(dist, "log_std_param"):
-                with torch.no_grad():
-                    dist.log_std_param.fill_(math.log(float(init_std)))
-
-        if isinstance(self._raw_critic, DualTaskCriticModel):
-            self._raw_critic.critic_cmd.load_state_dict(ckpt["critic_state_dict"], strict=True)
-        else:
-            self._raw_critic.load_state_dict(ckpt["critic_state_dict"], strict=True)
-
-        print(
-            f"[MultiTaskAuxPPO] Warm-started actor + critic_cmd from {ckpt_path} "
-            f"(reset_std={init_std}, fresh aux_vel_head & critic_pull)."
-        )
 
     def update(self) -> tuple[dict[str, float], dict[str, float]]:
         """Run PPO epochs with aux effective-velocity MSE and per-task critic diagnostics."""
@@ -316,14 +242,6 @@ class MultiTaskAuxPPO(PPO):
         mean_aux_vel_loss = 0.0
         mean_rnd_loss = 0.0 if self.rnd else None
         mean_symmetry_loss = 0.0 if self.symmetry else None
-
-        # Linearly ramp aux_vel_loss_coef over warmup iterations so the fresh aux_vel_head
-        # aligns to the warm-started trunk before pushing full gradients into shared layers.
-        if self.aux_vel_warmup_iters > 0:
-            warmup_scale = min(1.0, float(self._update_step + 1) / float(self.aux_vel_warmup_iters))
-        else:
-            warmup_scale = 1.0
-        effective_aux_coef = self.aux_vel_loss_coef * warmup_scale
 
         # Per-task weighted sums for accurate diagnostics across mini-batches
         aux_sq_cmd_sum = 0.0
@@ -428,7 +346,7 @@ class MultiTaskAuxPPO(PPO):
                     surrogate_loss
                     + self.value_loss_coef * value_loss
                     + self.entropy_coef * entropy_loss
-                    + effective_aux_coef * aux_vel_loss
+                    + self.aux_vel_loss_coef * aux_vel_loss
                 )
 
                 rnd_loss = self.rnd.compute_loss(batch.observations[:original_batch_size]) if self.rnd else None  # type: ignore[union-attr]
@@ -515,7 +433,6 @@ class MultiTaskAuxPPO(PPO):
         stats_dict: dict[str, float] = {
             "Optimizer/learning_rate": self.learning_rate,
             "Model/mean_policy_std": self.actor.output_std.mean().item(),
-            "AuxVel/coef": effective_aux_coef,
             "AuxVel/mse_cmd": aux_sq_cmd_sum / max(aux_sq_cmd_cnt, 1.0),
             "AuxVel/mse_pull": aux_sq_pull_sum / max(aux_sq_pull_cnt, 1.0),
             "Critic/value_loss_cmd": val_cmd_sum / max(val_cmd_cnt, 1.0),
@@ -526,20 +443,8 @@ class MultiTaskAuxPPO(PPO):
         if self.rnd:
             stats_dict["Rnd/rnd_weight"] = self.rnd.weight
 
-        self._update_step += 1
         self.storage.clear()
         return loss_dict, stats_dict
-
-    def save(self) -> dict:
-        saved_dict = super().save()
-        saved_dict["aux_update_step"] = self._update_step
-        return saved_dict
-
-    def load(self, loaded_dict: dict, load_cfg: dict | None, strict: bool) -> bool:
-        load_iter = super().load(loaded_dict, load_cfg, strict)
-        self._update_step = int(loaded_dict.get("aux_update_step", loaded_dict.get("iter", 0)))
-        self._loaded_from_checkpoint = True
-        return load_iter
 
     @staticmethod
     def construct_algorithm(obs: TensorDict, env: VecEnv, cfg: dict, device: str) -> MultiTaskAuxPPO:
@@ -547,10 +452,6 @@ class MultiTaskAuxPPO(PPO):
         alg_class, alg_cfg = resolve_class(cfg["algorithm"])
         actor_class, actor_cfg = resolve_class(cfg["actor"])
         critic_class, critic_cfg = resolve_class(cfg["critic"])
-
-        # Decouple pretrained warm-start from resuming an existing multi-task checkpoint.
-        if cfg.get("resume", False):
-            alg_cfg["warm_start_checkpoint"] = None
 
         default_sets = ["actor", "critic", "critic_pull", "task_meta"]
         if "rnd_cfg" in alg_cfg and alg_cfg["rnd_cfg"] is not None:

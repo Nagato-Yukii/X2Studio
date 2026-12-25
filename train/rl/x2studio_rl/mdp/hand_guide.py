@@ -112,26 +112,27 @@ def compute_hand_admittance_torch(
     left_hand_pos_w: torch.Tensor,
     right_hand_pos_w: torch.Tensor,
     *,
-    force_deadband: float = 6.0,
-    kv_lin: float = 0.032,
+    force_deadband: float = 14.0,
+    kv_lin: float = 0.022,
+    kv_lat: float = 0.018,
     vx_limits: tuple[float, float] = (-0.6, 0.8),
-    vy_limits: tuple[float, float] = (-0.4, 0.4),
-    torque_deadband: float = 1.2,
-    kw_yaw: float = 0.12,
+    vy_limits: tuple[float, float] = (-0.30, 0.30),
+    kw_lat: float = 0.025,
+    lat_fwd_boost: float = 1.0,
+    torque_deadband: float = 2.0,
+    kw_yaw: float = 0.11,
     wz_limits: tuple[float, float] = (-0.8, 0.8),
 ) -> torch.Tensor:
     """Map robot-yaw-frame hand forces ``(N, 6)`` -> effective target velocity ``(N, 3)``.
 
-    Planar translation uses the net horizontal force ``F_l + F_r`` with deadband ``force_deadband``.
-    Yaw rate uses a sagittally symmetric eccentric-torque formulation:
-
-        tau_yaw = (r_l.x * F_l.y + r_r.x * F_r.y) + both_active * (-r_l.y * F_l.x - r_r.y * F_r.x)
-
-    Properties:
-      - Pulling a single hand straight forward (``F_y == 0``) produces ``tau_yaw == 0`` (no spurious turn).
-      - Pulling a forward-extended hand laterally produces natural turn toward the pull direction.
-      - Pulling two hands differentially (``F_rx > 0, F_lx < 0``) produces pure CCW steering-wheel turn.
-      - Sagittal reflection (``L <-> R, y -> -y``) maps ``[vx, vy, wz] -> [+vx, -vy, -wz]`` exactly.
+    Planar translation uses the net horizontal force ``F_l + F_r`` past ``force_deadband``.
+    Yaw combines two sagittally symmetric terms:
+      1. Heading-aligning lateral pull: ``kw_lat * (1 + lat_fwd_boost * cos_fwd) * F_y_eff``
+         so diagonal-forward pulls naturally turn toward the pull direction (independent of
+         arm retraction), pure lateral pulls yield gentle crab-walk + mild turn, and pure
+         forward/backward pulls yield strictly zero yaw.
+      2. Two-hand steering-wheel differential torque:
+         ``both_active * (-r_l.y * F_l.x - r_r.y * F_r.x)`` for pure in-place turning.
     """
     f_l = cur_force[:, 0:3]
     f_r = cur_force[:, 3:6]
@@ -143,22 +144,25 @@ def compute_hand_admittance_torch(
     f_eff = (f_norm - force_deadband).clamp(min=0.0)
     scale = f_eff / f_norm.clamp(min=1e-6)
     vx_eff = (kv_lin * scale * f_tot_x).clamp(min=vx_limits[0], max=vx_limits[1])
-    vy_eff = (kv_lin * scale * f_tot_y).clamp(min=vy_limits[0], max=vy_limits[1])
+    vy_eff = (kv_lat * scale * f_tot_y).clamp(min=vy_limits[0], max=vy_limits[1])
 
-    # Lever arms in robot yaw frame
+    # Heading-aligning yaw from net lateral pull past deadband (stronger when pulling forward-diagonally)
+    f_y_eff = scale * f_tot_y
+    cos_fwd = (f_tot_x / f_norm.clamp(min=1e-6)).clamp(min=0.0, max=1.0)
+    wz_heading = kw_lat * (1.0 + lat_fwd_boost * cos_fwd) * f_y_eff
+
+    # Two-hand steering-wheel differential yaw (strictly zero for single-hand or symmetric forward pull)
     root_pos_w = root_link_pose_w[:, 0:3]
     q_yaw = math_utils.yaw_quat(root_link_pose_w[:, 3:7])
     r_l_yaw = math_utils.quat_apply_inverse(q_yaw, left_hand_pos_w - root_pos_w)
     r_r_yaw = math_utils.quat_apply_inverse(q_yaw, right_hand_pos_w - root_pos_w)
 
     both_active = (hand_mask[:, 0] * hand_mask[:, 1]).clamp(0.0, 1.0).pow(3)
-    tau_lateral = r_l_yaw[:, 0] * f_l[:, 1] + r_r_yaw[:, 0] * f_r[:, 1]
-    tau_steer = -r_l_yaw[:, 1] * f_l[:, 0] - r_r_yaw[:, 1] * f_r[:, 0]
-    tau_yaw = tau_lateral + both_active * tau_steer
+    tau_steer = both_active * (-r_l_yaw[:, 1] * f_l[:, 0] - r_r_yaw[:, 1] * f_r[:, 0])
+    tau_eff = (tau_steer.abs() - torque_deadband).clamp(min=0.0)
+    wz_steer = kw_yaw * torch.sign(tau_steer) * tau_eff
 
-    tau_abs = tau_yaw.abs()
-    tau_eff = (tau_abs - torque_deadband).clamp(min=0.0)
-    wz_eff = (kw_yaw * torch.sign(tau_yaw) * tau_eff).clamp(min=wz_limits[0], max=wz_limits[1])
+    wz_eff = (wz_heading + wz_steer).clamp(min=wz_limits[0], max=wz_limits[1])
 
     return torch.stack((vx_eff, vy_eff, wz_eff), dim=-1)
 
@@ -229,9 +233,11 @@ def _hand_pull_force_compute(
     p_release: float,
     p_left: float,
     p_right: float,
+    p_both_pure_steer: float,
     force_mag_range: tuple[float, float],
     force_z_range: tuple[float, float],
     two_hand_diff_x_range: tuple[float, float],
+    two_hand_pure_steer_range: tuple[float, float],
     **params: Any,
 ) -> None:
     """Sample a new hand-pull mode & target force on reset or mid-episode resample."""
@@ -243,6 +249,9 @@ def _hand_pull_force_compute(
     theta = uniform(rng, -math.pi, math.pi, offset=2)
     fz = uniform(rng, force_z_range[0], force_z_range[1], offset=3)
     f_diff = uniform(rng, two_hand_diff_x_range[0], two_hand_diff_x_range[1], offset=4)
+    u_pure_steer = uniform(rng, 0.0, 1.0, offset=5)
+    steer_sign = uniform(rng, 0.0, 1.0, offset=6)
+    steer_mag = uniform(rng, two_hand_pure_steer_range[0], two_hand_pure_steer_range[1], offset=7)
 
     fx = mag * torch.cos(theta)
     fy = mag * torch.sin(theta)
@@ -254,17 +263,22 @@ def _hand_pull_force_compute(
     mode_left = is_pull & (u_mode >= p_release) & (u_mode < c_left)
     mode_right = is_pull & (u_mode >= c_left) & (u_mode < c_right)
     mode_both = is_pull & (u_mode >= c_right)
+    pure_steer = mode_both & (u_pure_steer < p_both_pure_steer)
+
+    both_fx = torch.where(pure_steer, zeros, fx)
+    both_fy = torch.where(pure_steer, zeros, fy)
+    both_fdiff = torch.where(pure_steer, torch.where(steer_sign < 0.5, -steer_mag, steer_mag), f_diff)
 
     new_mask_l = (mode_left | mode_both).to(command.dtype)
     new_mask_r = (mode_right | mode_both).to(command.dtype)
     new_target_mask = torch.stack((new_mask_l, new_mask_r), dim=-1)
 
-    f_l_x = torch.where(mode_left, fx, torch.where(mode_both, 0.5 * fx - 0.5 * f_diff, zeros))
-    f_l_y = torch.where(mode_left, fy, torch.where(mode_both, 0.5 * fy, zeros))
+    f_l_x = torch.where(mode_left, fx, torch.where(mode_both, 0.5 * both_fx - 0.5 * both_fdiff, zeros))
+    f_l_y = torch.where(mode_left, fy, torch.where(mode_both, 0.5 * both_fy, zeros))
     f_l_z = torch.where(mode_left, fz, torch.where(mode_both, 0.5 * fz, zeros))
 
-    f_r_x = torch.where(mode_right, fx, torch.where(mode_both, 0.5 * fx + 0.5 * f_diff, zeros))
-    f_r_y = torch.where(mode_right, fy, torch.where(mode_both, 0.5 * fy, zeros))
+    f_r_x = torch.where(mode_right, fx, torch.where(mode_both, 0.5 * both_fx + 0.5 * both_fdiff, zeros))
+    f_r_y = torch.where(mode_right, fy, torch.where(mode_both, 0.5 * both_fy, zeros))
     f_r_z = torch.where(mode_right, fz, torch.where(mode_both, 0.5 * fz, zeros))
 
     new_target_force = torch.stack((f_l_x, f_l_y, f_l_z, f_r_x, f_r_y, f_r_z), dim=-1)
@@ -318,8 +332,11 @@ def _hand_pull_force_update(
     ramp_steps: int,
     force_deadband: float,
     kv_lin: float,
+    kv_lat: float,
     vx_limits: tuple[float, float],
     vy_limits: tuple[float, float],
+    kw_lat: float,
+    lat_fwd_boost: float,
     torque_deadband: float,
     kw_yaw: float,
     wz_limits: tuple[float, float],
@@ -366,8 +383,11 @@ def _hand_pull_force_update(
         right_hand_pos_w=right_pos_w,
         force_deadband=force_deadband,
         kv_lin=kv_lin,
+        kv_lat=kv_lat,
         vx_limits=vx_limits,
         vy_limits=vy_limits,
+        kw_lat=kw_lat,
+        lat_fwd_boost=lat_fwd_boost,
         torque_deadband=torque_deadband,
         kw_yaw=kw_yaw,
         wz_limits=wz_limits,
@@ -396,18 +416,23 @@ hand_pull_force_command = Term(
         "left_body_name": "left_wrist_roll_link",
         "right_body_name": "right_wrist_roll_link",
         "p_release": 0.18,
-        "p_left": 0.32,
-        "p_right": 0.32,
-        "force_mag_range": (6.0, 35.0),
+        "p_left": 0.30,
+        "p_right": 0.30,
+        "p_both_pure_steer": 0.40,
+        "force_mag_range": (2.0, 48.0),
         "force_z_range": (-4.0, 10.0),
-        "two_hand_diff_x_range": (-18.0, 18.0),
+        "two_hand_diff_x_range": (-26.0, 26.0),
+        "two_hand_pure_steer_range": (16.0, 44.0),
         "ramp_steps": 12,
-        "force_deadband": 6.0,
-        "kv_lin": 0.032,
+        "force_deadband": 14.0,
+        "kv_lin": 0.022,
+        "kv_lat": 0.018,
         "vx_limits": (-0.6, 0.8),
-        "vy_limits": (-0.4, 0.4),
-        "torque_deadband": 1.2,
-        "kw_yaw": 0.12,
+        "vy_limits": (-0.30, 0.30),
+        "kw_lat": 0.025,
+        "lat_fwd_boost": 1.0,
+        "torque_deadband": 2.0,
+        "kw_yaw": 0.11,
         "wz_limits": (-0.8, 0.8),
     },
     random=True,
@@ -535,9 +560,9 @@ hand_pull_priv_obs = Term(
     torch=_hand_pull_priv_obs_torch,
     warp=_hand_pull_priv_obs,
     shape=("worlds", 11),
-    params={"force_scale": 35.0},
+    params={"force_scale": 48.0},
 )
-"""Privileged ``critic_pull`` features: ``[mask_l, mask_r, F_l_yaw/35(3), F_r_yaw/35(3), vx_eff, vy_eff, wz_eff]``."""
+"""Privileged ``critic_pull`` features: ``[mask_l, mask_r, F_l_yaw/48(3), F_r_yaw/48(3), vx_eff, vy_eff, wz_eff]``."""
 
 
 @wp.func
@@ -578,11 +603,17 @@ def _joint_deviation_l1_arm_compliant(
     right_joint_ids: wp.array(dtype=wp.int32),
     hand_pull: wp.array2d(dtype=float),
     pulled_scale: float,
+    force_deadband: float,
 ) -> float:
     m_l = wp.clamp(hand_pull[world, 0], 0.0, 1.0)
     m_r = wp.clamp(hand_pull[world, 1], 0.0, 1.0)
-    w_l = 1.0 - (1.0 - pulled_scale) * m_l
-    w_r = 1.0 - (1.0 - pulled_scale) * m_r
+    fl_xy = wp.sqrt(hand_pull[world, 2] * hand_pull[world, 2] + hand_pull[world, 3] * hand_pull[world, 3])
+    fr_xy = wp.sqrt(hand_pull[world, 5] * hand_pull[world, 5] + hand_pull[world, 6] * hand_pull[world, 6])
+    db = wp.max(force_deadband, 1.0e-3)
+    eng_l = m_l * wp.clamp(fl_xy / db, 0.0, 1.0)
+    eng_r = m_r * wp.clamp(fr_xy / db, 0.0, 1.0)
+    w_l = 1.0 - (1.0 - pulled_scale) * eng_l
+    w_r = 1.0 - (1.0 - pulled_scale) * eng_r
     acc = float(0.0)
     for k in range(left_joint_ids.shape[0]):
         j = left_joint_ids[k]
@@ -601,11 +632,17 @@ def _joint_deviation_l1_arm_compliant_torch(
     hand_pull: torch.Tensor,
     *,
     pulled_scale: float = 0.0,
+    force_deadband: float = 14.0,
 ) -> torch.Tensor:
     m_l = hand_pull[:, 0].clamp(0.0, 1.0)
     m_r = hand_pull[:, 1].clamp(0.0, 1.0)
-    w_l = 1.0 - (1.0 - pulled_scale) * m_l
-    w_r = 1.0 - (1.0 - pulled_scale) * m_r
+    fl_xy = torch.sqrt(hand_pull[:, 2].square() + hand_pull[:, 3].square())
+    fr_xy = torch.sqrt(hand_pull[:, 5].square() + hand_pull[:, 6].square())
+    db = max(float(force_deadband), 1.0e-3)
+    eng_l = m_l * (fl_xy / db).clamp(0.0, 1.0)
+    eng_r = m_r * (fr_xy / db).clamp(0.0, 1.0)
+    w_l = 1.0 - (1.0 - pulled_scale) * eng_l
+    w_r = 1.0 - (1.0 - pulled_scale) * eng_r
     err_l = (joint_pos[:, left_joint_ids] - default_joint_pos[:, left_joint_ids]).abs().sum(dim=-1)
     err_r = (joint_pos[:, right_joint_ids] - default_joint_pos[:, right_joint_ids]).abs().sum(dim=-1)
     return w_l * err_l + w_r * err_r
@@ -614,9 +651,9 @@ def _joint_deviation_l1_arm_compliant_torch(
 joint_deviation_l1_arm_compliant = Term(
     torch=_joint_deviation_l1_arm_compliant_torch,
     warp=_joint_deviation_l1_arm_compliant,
-    params={"pulled_scale": 0.0},
+    params={"pulled_scale": 0.0, "force_deadband": 14.0},
 )
-"""Arm L1 deviation penalty continuously interpolated toward ``pulled_scale`` with per-side engagement."""
+"""Arm L1 deviation penalty smoothly relaxed toward ``pulled_scale`` as planar pull approaches ``force_deadband``."""
 
 
 @wp.func
@@ -627,9 +664,14 @@ def _joint_deviation_l1_pull_scaled(
     joint_ids: wp.array(dtype=wp.int32),
     hand_pull: wp.array2d(dtype=float),
     active_pull_scale: float,
+    force_deadband: float,
 ) -> float:
     any_pull = wp.clamp(wp.max(hand_pull[world, 0], hand_pull[world, 1]), 0.0, 1.0)
-    scale = 1.0 - (1.0 - active_pull_scale) * any_pull
+    fl_xy = wp.sqrt(hand_pull[world, 2] * hand_pull[world, 2] + hand_pull[world, 3] * hand_pull[world, 3])
+    fr_xy = wp.sqrt(hand_pull[world, 5] * hand_pull[world, 5] + hand_pull[world, 6] * hand_pull[world, 6])
+    f_xy = wp.max(fl_xy, fr_xy)
+    eng = any_pull * wp.clamp(f_xy / wp.max(force_deadband, 1.0e-3), 0.0, 1.0)
+    scale = 1.0 - (1.0 - active_pull_scale) * eng
     acc = float(0.0)
     for k in range(joint_ids.shape[0]):
         j = joint_ids[k]
@@ -643,10 +685,15 @@ def _joint_deviation_l1_pull_scaled_torch(
     joint_ids: torch.Tensor,
     hand_pull: torch.Tensor,
     *,
-    active_pull_scale: float = 0.3,
+    active_pull_scale: float = 0.15,
+    force_deadband: float = 14.0,
 ) -> torch.Tensor:
     any_pull = torch.maximum(hand_pull[:, 0], hand_pull[:, 1]).clamp(0.0, 1.0)
-    scale = 1.0 - (1.0 - active_pull_scale) * any_pull
+    fl_xy = torch.sqrt(hand_pull[:, 2].square() + hand_pull[:, 3].square())
+    fr_xy = torch.sqrt(hand_pull[:, 5].square() + hand_pull[:, 6].square())
+    f_xy = torch.maximum(fl_xy, fr_xy)
+    eng = any_pull * (f_xy / max(float(force_deadband), 1.0e-3)).clamp(0.0, 1.0)
+    scale = 1.0 - (1.0 - active_pull_scale) * eng
     err = (joint_pos[:, joint_ids] - default_joint_pos[:, joint_ids]).abs().sum(dim=-1)
     return scale * err
 
@@ -654,9 +701,9 @@ def _joint_deviation_l1_pull_scaled_torch(
 joint_deviation_l1_pull_scaled = Term(
     torch=_joint_deviation_l1_pull_scaled_torch,
     warp=_joint_deviation_l1_pull_scaled,
-    params={"active_pull_scale": 0.3},
+    params={"active_pull_scale": 0.15, "force_deadband": 14.0},
 )
-"""Joint L1 deviation penalty continuously interpolated toward ``active_pull_scale`` with hand engagement."""
+"""Joint L1 deviation penalty smoothly relaxed toward ``active_pull_scale`` as max per-hand pull approaches ``force_deadband``."""
 
 
 @wp.func

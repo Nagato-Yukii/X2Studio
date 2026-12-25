@@ -1,9 +1,9 @@
 model:
-  name: x2_walk_ppo_model_5999
+  name: x2_walk_ppo_model_7999
   task: X2-Walk-v0
   robot: x2_ultra
   spec_version: 1.3.0
-  iteration: 5999
+  iteration: 7999
   onnx_opset: 17
   input_name: obs
   input_shape:
@@ -14,13 +14,15 @@ model:
   - 1
   - 23
   aux_vel_head_dropped_at_export: true
-  notes: Stand-alone 390->23 policy supporting omnidirectional locomotion, crisp walk-to-stop
-    settling, and zero-command hand-guided compliance (pull left/right/both hands
-    to walk, release to stop and stand still).
+  notes: Single-stage from-scratch 390->23 policy supporting omnidirectional locomotion
+    (including crisp in-place yaw from |wz| >= 0.20 rad/s), natural low-sway double-support
+    gait with soft landing, crisp walk-to-stop settling, and zero-command heading-aligning
+    hand-guided compliance (14 N deadband; pull left/right/both hands to walk/turn,
+    release to stand still).
 artifacts:
   onnx:
     file: policy.onnx
-    sha256: 1fae64f25dfeb0d82ef361af063a3e3bf3d28d3e0ae41b51a1b9df1f68a8e8f4
+    sha256: 5398237d741054257ef5fdfbd639da64b1c6d0f8bb12c8e00e38d12e0c263110
     opset_version: 17
     input_name: obs
     input_shape:
@@ -33,10 +35,10 @@ artifacts:
     - 23
     output_dtype: float32
     external_data_sidecar: false
-    max_abs_diff_vs_pytorch: 3.815e-06
+    max_abs_diff_vs_pytorch: 2.861e-06
   note: Raw training checkpoints (*.pt) are excluded from git; only the verified standalone
-    ONNX graph and this manifest are shipped in models/walk/. Joint ordering below records
-    the live Newton MJWarp entity order used during training and export.
+    ONNX graph and this manifest are shipped in models/walk/. Joint ordering below
+    records the live Newton MJWarp entity order used during training and export.
 timing:
   physics_hz: 500
   physics_dt_s: 0.002
@@ -50,24 +52,27 @@ command_limits:
   - -0.8
   - 1.0
   lin_vel_y_mps:
-  - -0.5
-  - 0.5
+  - -0.35
+  - 0.35
   ang_vel_z_radps:
   - -1.0
   - 1.0
   deadzone: 0.1
   zero_cmd_threshold: 0.05
   hand_pull_admittance:
-    force_deadband_N: 6.0
-    kv_lin_mps_per_N: 0.032
+    force_deadband_N: 14.0
+    kv_lin_mps_per_N: 0.022
+    kv_lat_mps_per_N: 0.018
     vx_limits_mps:
     - -0.6
     - 0.8
     vy_limits_mps:
-    - -0.4
-    - 0.4
-    torque_deadband_Nm: 1.2
-    kw_yaw_radps_per_Nm: 0.12
+    - -0.3
+    - 0.3
+    kw_lat_radps_per_N: 0.025
+    lat_fwd_boost: 1.0
+    torque_deadband_Nm: 2.0
+    kw_yaw_radps_per_Nm: 0.11
     wz_limits_radps:
     - -0.8
     - 0.8

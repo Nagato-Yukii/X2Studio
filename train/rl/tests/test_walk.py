@@ -16,7 +16,6 @@ from isaaclab.utils import math as math_utils
 from isaaclab.utils.warp import ProxyArray
 from isaaclab_experimental import mdp2
 from isaaclab_rl.rsl_rl import RslRlVecEnvWrapper
-from rsl_rl.models import MLPModel
 from rsl_rl.runners import OnPolicyRunner
 from rsl_rl.storage import RolloutStorage
 
@@ -33,6 +32,7 @@ from x2studio_rl.assets import (
     WRIST_JOINT_NAMES,
 )
 from x2studio_rl.mdp import hand_guide as hg_mdp
+from x2studio_rl.mdp import terms as x2_mdp
 from x2studio_rl.mdp.symmetry import compute_symmetric_states
 from x2studio_rl.spec import get_usd_path, load_robot_spec
 from x2studio_rl.tasks.locomotion.walk.agents.rsl_rl_ppo_cfg import X2WalkPPORunnerCfg
@@ -93,38 +93,54 @@ def test_spec_and_pd_formulas() -> None:
 
 def test_admittance_physics_and_symmetry() -> None:
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-    yaws = torch.tensor([0.0, 0.7, -1.2, 2.3, -0.4], device=device)
+    yaws = torch.tensor([0.0, 0.7, -1.2, 2.3, 0.5, -0.4], device=device)
     zeros = torch.zeros_like(yaws)
     q_yaw = math_utils.quat_from_euler_xyz(zeros, zeros, yaws)
     root_pos = torch.tensor(
-        [[0.0, 0.0, 0.66], [1.0, -2.0, 0.66], [-1.5, 0.5, 0.66], [0.2, 0.3, 0.66], [0.0, 0.0, 0.66]],
+        [
+            [0.0, 0.0, 0.66],
+            [1.0, -2.0, 0.66],
+            [-1.5, 0.5, 0.66],
+            [0.2, 0.3, 0.66],
+            [0.5, -0.5, 0.66],
+            [0.0, 0.0, 0.66],
+        ],
         device=device,
     )
     root_pose = torch.cat((root_pos, q_yaw), dim=-1)
 
-    r_l_yaw = torch.tensor([[0.25, 0.25, 0.15]] * 5, device=device)
-    r_r_yaw = torch.tensor([[0.25, -0.25, 0.15]] * 5, device=device)
+    r_l_yaw = torch.tensor([[0.25, 0.25, 0.15]] * 6, device=device)
+    r_r_yaw = torch.tensor([[0.25, -0.25, 0.15]] * 6, device=device)
     left_pos_w = root_pos + math_utils.quat_apply(q_yaw, r_l_yaw)
     right_pos_w = root_pos + math_utils.quat_apply(q_yaw, r_r_yaw)
 
     cur_force = torch.tensor(
         [
-            [5.0, 0.0, 0.0, 0.0, 0.0, 0.0],
-            [20.0, 0.0, 2.0, 0.0, 0.0, 0.0],
-            [0.0, 20.0, 0.0, 0.0, 0.0, 0.0],
-            [-10.0, 0.0, 0.0, 10.0, 0.0, 0.0],
+            [12.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+            [30.0, 0.0, 2.0, 0.0, 0.0, 0.0],
+            [0.0, 30.0, 0.0, 0.0, 0.0, 0.0],
+            [-15.0, 0.0, 0.0, 15.0, 0.0, 0.0],
+            [20.0, 20.0, 0.0, 0.0, 0.0, 0.0],
             [0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
         ],
         device=device,
     )
-    hand_mask = torch.tensor([[1.0, 0.0], [1.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 0.0]], device=device)
+    hand_mask = torch.tensor([[1.0, 0.0], [1.0, 0.0], [1.0, 0.0], [1.0, 1.0], [1.0, 0.0], [0.0, 0.0]], device=device)
     v_eff = hg_mdp.compute_hand_admittance_torch(cur_force, hand_mask, root_pose, left_pos_w, right_pos_w)
 
     torch.testing.assert_close(v_eff[0], torch.zeros(3, device=device), atol=1e-6, rtol=0.0)
-    torch.testing.assert_close(v_eff[1], torch.tensor([0.448, 0.0, 0.0], device=device), atol=1e-5, rtol=1e-5)
-    torch.testing.assert_close(v_eff[2], torch.tensor([0.0, 0.4, 0.456], device=device), atol=1e-5, rtol=1e-5)
-    torch.testing.assert_close(v_eff[3], torch.tensor([0.0, 0.0, 0.456], device=device), atol=1e-5, rtol=1e-5)
-    torch.testing.assert_close(v_eff[4], torch.zeros(3, device=device), atol=1e-6, rtol=0.0)
+    torch.testing.assert_close(v_eff[1], torch.tensor([0.352, 0.0, 0.0], device=device), atol=1e-5, rtol=1e-5)
+    torch.testing.assert_close(v_eff[2], torch.tensor([0.0, 0.288, 0.400], device=device), atol=1e-5, rtol=1e-5)
+    torch.testing.assert_close(v_eff[3], torch.tensor([0.0, 0.0, 0.605], device=device), atol=1e-5, rtol=1e-5)
+    # Diagonal forward-left (20, 20) N: strong heading-aligning yaw independent of arm lever arm r_x
+    diag_norm = math.hypot(20.0, 20.0)
+    diag_s = (diag_norm - 14.0) / diag_norm
+    diag_exp = torch.tensor(
+        [0.022 * diag_s * 20.0, 0.018 * diag_s * 20.0, 0.025 * (1.0 + 20.0 / diag_norm) * diag_s * 20.0],
+        device=device,
+    )
+    torch.testing.assert_close(v_eff[4], diag_exp, atol=1e-5, rtol=1e-5)
+    torch.testing.assert_close(v_eff[5], torch.zeros(3, device=device), atol=1e-6, rtol=0.0)
 
     # Exact sagittal mirror check: swap L<->R, negate y -> [vx, -vy, -wz]
     mirrored_force = torch.stack(
@@ -170,7 +186,7 @@ def test_hand_mode_transition_ramps_no_discontinuity() -> None:
             )
             assert abs(float(v_eff[0, 2].item())) < 1e-6
 
-    # Left -> Right handoff interpolates arm compliance continuously.
+    # Left -> Right handoff interpolates arm compliance continuously (with active >= deadband force).
     j_pos = torch.tensor([[1.0, 0.0]], device=device)
     j_def = torch.zeros_like(j_pos)
     l_id = torch.tensor([0], dtype=torch.long, device=device)
@@ -180,14 +196,19 @@ def test_hand_mode_transition_ramps_no_discontinuity() -> None:
         alpha = step / 12.0
         hp = torch.zeros((1, 11), device=device)
         hp[0, 0], hp[0, 1] = 1.0 - alpha, alpha
-        pen = float(hg_mdp._joint_deviation_l1_arm_compliant_torch(j_pos, j_def, l_id, r_id, hp, pulled_scale=0.0)[0])
+        hp[0, 2], hp[0, 5] = 20.0, 20.0
+        pen = float(
+            hg_mdp._joint_deviation_l1_arm_compliant_torch(
+                j_pos, j_def, l_id, r_id, hp, pulled_scale=0.0, force_deadband=14.0
+            )[0]
+        )
         assert abs(pen - alpha) < 1e-6 and pen - prev_pen <= (1.0 / 12.0) + 1e-5
         prev_pen = pen
 
-    # Release -> Both differential steering ramps monotonically to +0.456 rad/s.
+    # Release -> Both differential steering ramps monotonically to +0.605 rad/s.
     start_m, target_m = torch.tensor([[0.0, 0.0]], device=device), torch.tensor([[1.0, 1.0]], device=device)
     start_f = torch.zeros((1, 6), device=device)
-    target_f = torch.tensor([[-10.0, 0.0, 0.0, 10.0, 0.0, 0.0]], device=device)
+    target_f = torch.tensor([[-15.0, 0.0, 0.0, 15.0, 0.0, 0.0]], device=device)
     prev_wz = 0.0
     for step in range(1, 13):
         alpha = step / 12.0
@@ -202,7 +223,18 @@ def test_hand_mode_transition_ramps_no_discontinuity() -> None:
         )
         assert wz >= prev_wz - 1e-6
         prev_wz = wz
-    assert abs(prev_wz - 0.456) < 1e-4
+    assert abs(prev_wz - 0.605) < 1e-4
+
+    # Pure two-hand steering (net F_x == 0) still relaxes waist deviation via max(|F_l|, |F_r|).
+    hp_steer = torch.zeros((1, 11), device=device)
+    hp_steer[0, 0], hp_steer[0, 1] = 1.0, 1.0
+    hp_steer[0, 2], hp_steer[0, 5] = -18.0, 18.0
+    w_pen = float(
+        hg_mdp._joint_deviation_l1_pull_scaled_torch(
+            j_pos, j_def, l_id, hp_steer, active_pull_scale=0.15, force_deadband=14.0
+        )[0]
+    )
+    assert abs(w_pen - 0.15) < 1e-6
 
 
 def test_warp_torch_term_parity() -> None:
@@ -267,6 +299,15 @@ def test_warp_torch_term_parity() -> None:
                 params={"rel_standing_envs": 0.10},
             ),
         )
+        builder.add_command(
+            "base_velocity",
+            mdp2.Command(
+                x2_mdp.deadzone_velocity_command,
+                inputs={"standing_env": mdp2.commands.standing_env},
+                resampling_time_range=(6.0, 8.0),
+                params={"lin_vel_x": (-0.8, 1.0), "lin_vel_y": (-0.5, 0.5), "ang_vel_z": (-1.0, 1.0), "deadzone": 0.1},
+            ),
+        )
         builder.add_quantity(
             "actor_vel",
             mdp2.Quantity(
@@ -293,7 +334,7 @@ def test_warp_torch_term_parity() -> None:
             mdp2.Quantity(
                 hg_mdp.hand_pull_priv_obs,
                 inputs={"hand_pull": rob.hand_pull, "task_id": mdp2.commands.task_split},
-                params={"force_scale": 35.0},
+                params={"force_scale": 48.0},
             ),
         )
         builder.add_quantity(
@@ -307,7 +348,7 @@ def test_warp_torch_term_parity() -> None:
                     "right_joint_ids": right_sel,
                     "hand_pull": rob.hand_pull,
                 },
-                params={"pulled_scale": 0.0},
+                params={"pulled_scale": 0.15, "force_deadband": 14.0},
             ),
         )
         builder.add_quantity(
@@ -320,7 +361,7 @@ def test_warp_torch_term_parity() -> None:
                     "joint_ids": waist_sel,
                     "hand_pull": rob.hand_pull,
                 },
-                params={"active_pull_scale": 0.3},
+                params={"active_pull_scale": 0.3, "force_deadband": 14.0},
             ),
         )
         builder.add_event(
@@ -358,9 +399,16 @@ def test_warp_torch_term_parity() -> None:
         torch.testing.assert_close(root_vel_buf.torch[ts > 0.5], init_root_vel[ts > 0.5], atol=0.0, rtol=0.0)
         assert float((root_vel_buf.torch[ts < 0.5] - init_root_vel[ts < 0.5]).abs().max()) > 1e-3
 
+        bv = state.arrays[mdp2.commands.base_velocity].torch
+        st = state.arrays[mdp2.commands.standing_env].torch[:, 0] > 0.5
+        torch.testing.assert_close(bv[st], torch.zeros_like(bv[st]), atol=0.0, rtol=0.0)
+        moving_bv = bv[~st]
+        assert bool(((moving_bv[:, :2].norm(dim=-1) >= 0.1) | (moving_bv[:, 2].abs() >= 0.1)).all())
+
         results[backend] = {
             "task_split": ts.clone(),
             "standing_env": state.arrays[mdp2.commands.standing_env].torch.clone(),
+            "base_velocity": bv.clone(),
             "actor_vel": state.arrays[mdp2.quantities.actor_vel].torch.clone(),
             "eff_vel": state.arrays[mdp2.quantities.eff_vel].torch.clone(),
             "meta": state.arrays[mdp2.quantities.meta].torch.clone(),
@@ -374,7 +422,7 @@ def test_warp_torch_term_parity() -> None:
         torch.testing.assert_close(results["warp"][key], results["torch"][key], atol=1e-5, rtol=1e-5)
 
 
-def test_dual_critic_isolation_aux_loss_joint_adv_and_warm_start() -> None:
+def test_dual_critic_isolation_aux_loss_and_joint_adv() -> None:
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     torch.manual_seed(42)
 
@@ -467,7 +515,6 @@ def test_dual_critic_isolation_aux_loss_joint_adv_and_warm_start() -> None:
         num_learning_epochs=2,
         num_mini_batches=2,
         aux_vel_loss_coef=0.5,
-        warm_start_checkpoint=None,
         device=str(device),
     )
     for _ in range(num_steps):
@@ -484,71 +531,6 @@ def test_dual_critic_isolation_aux_loss_joint_adv_and_warm_start() -> None:
     assert "aux_vel" in loss_dict and math.isfinite(loss_dict["aux_vel"])
     for key in ("AuxVel/mse_cmd", "AuxVel/mse_pull", "Critic/value_loss_cmd", "Critic/value_loss_pull"):
         assert key in stats_dict and math.isfinite(stats_dict[key])
-
-    # 5. Synthetic single-critic checkpoint warm-start + JIT/ONNX wrapper parity (no external artifact required)
-    ref_actor = MLPModel(
-        obs=obs0,
-        obs_groups={"actor": ["policy"]},
-        obs_set="actor",
-        output_dim=23,
-        hidden_dims=[512, 256, 128],
-        activation="elu",
-        obs_normalization=True,
-        distribution_cfg={"class_name": "GaussianDistribution", "init_std": 0.8},
-    ).to(device)
-    ref_critic = MLPModel(
-        obs=obs0,
-        obs_groups={"critic": ["critic"]},
-        obs_set="critic",
-        output_dim=1,
-        hidden_dims=[512, 256, 128],
-        activation="elu",
-        obs_normalization=True,
-    ).to(device)
-    with tempfile.TemporaryDirectory() as tmpdir:
-        pre_ckpt = Path(tmpdir) / "pretrained.pt"
-        torch.save({"actor_state_dict": ref_actor.state_dict(), "critic_state_dict": ref_critic.state_dict()}, pre_ckpt)
-
-        actor_ws = AuxVelActorModel(
-            obs=obs0,
-            obs_groups=obs_groups,
-            obs_set="actor",
-            output_dim=23,
-            hidden_dims=[512, 256, 128],
-            activation="elu",
-            obs_normalization=True,
-            distribution_cfg={"class_name": "GaussianDistribution", "init_std": 0.55},
-            aux_vel_dim=3,
-        ).to(device)
-        critic_ws = DualTaskCriticModel(
-            obs=obs0,
-            obs_groups=obs_groups,
-            obs_set="critic",
-            output_dim=1,
-            hidden_dims=[512, 256, 128],
-            activation="elu",
-            obs_normalization=True,
-            pull_obs_set="critic_pull",
-            task_meta_group="task_meta",
-        ).to(device)
-        alg_ws = MultiTaskAuxPPO(
-            actor=actor_ws,
-            critic=critic_ws,
-            storage=RolloutStorage("rl", num_envs, num_steps, obs0, [23], str(device)),
-            warm_start_checkpoint=str(pre_ckpt),
-            warm_start_init_std=0.55,
-            device=str(device),
-        )
-        alg_ws.apply_warm_start()
-
-        actor_ws.eval()
-        ref_actor.eval()
-        critic_ws.eval()
-        ref_critic.eval()
-        with torch.no_grad():
-            torch.testing.assert_close(actor_ws(obs0), ref_actor(obs0), atol=1e-6, rtol=1e-6)
-            torch.testing.assert_close(actor_ws.distribution.std_param, torch.full((23,), 0.55, device=device), atol=1e-6, rtol=0.0)
-            torch.testing.assert_close(critic_ws.critic_cmd(obs0), ref_critic(obs0), atol=1e-6, rtol=1e-6)
 
 
 def test_live_walk_env_capture_forces_symmetry_and_runner() -> None:
@@ -648,7 +630,7 @@ def test_live_walk_env_capture_forces_symmetry_and_runner() -> None:
         for step_idx in range(1, 16):
             obs, _, _, _, _ = base_env.step(zero_act)
             assert abs(float(hp_ramp[pull_a].item()) - min(float(step_idx), 12.0)) < 1e-5
-            torch.testing.assert_close(obs["hand_pull_priv"][is_pull, 2:8] * 35.0, hp_cur[is_pull], atol=1e-4, rtol=1e-4)
+            torch.testing.assert_close(obs["hand_pull_priv"][is_pull, 2:8] * 48.0, hp_cur[is_pull], atol=1e-4, rtol=1e-4)
             torch.testing.assert_close(obs["task_meta"][is_pull, 1:4], obs["hand_pull_priv"][is_pull, 8:11], atol=1e-5, rtol=1e-5)
             q_y_all = math_utils.yaw_quat(robot.data.root_link_pose_w.torch[:, 3:7])
             comp_f = wp.to_torch(robot.permanent_wrench_composer.global_force_at_com_w)
@@ -666,13 +648,12 @@ def test_live_walk_env_capture_forces_symmetry_and_runner() -> None:
         assert bool(term_p[pull_a].item()) and not bool(term_p[pull_b].item())
         assert abs(float(hp_ramp[pull_b].item()) - 5.0) < 1e-5
 
-        # 6. 2-iter OnPolicyRunner.learn + JIT/ONNX parity + decoupled save/reload round-trip
+        # 6. 2-iter OnPolicyRunner.learn + JIT/ONNX parity + reload round-trip
         runner_cfg = X2WalkPPORunnerCfg()
         runner_cfg.num_steps_per_env = 8
         runner_cfg.max_iterations = 2
         runner_cfg.algorithm.num_learning_epochs = 2
         runner_cfg.algorithm.num_mini_batches = 2
-        runner_cfg.algorithm.aux_vel_warmup_iters = 0
 
         vec_env = RslRlVecEnvWrapper(env, clip_actions=runner_cfg.clip_actions)
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -702,27 +683,13 @@ def test_live_walk_env_capture_forces_symmetry_and_runner() -> None:
             ort_out = ReferenceEvaluator(onnx_m).run(None, {"obs": test_obs["policy"][:1].cpu().numpy()})[0]
             torch.testing.assert_close(torch.from_numpy(ort_out), eager_act, atol=1e-4, rtol=1e-4)
 
-            # Decoupled playback & resume with nonexistent warm_start_checkpoint
             play_cfg = X2WalkPPORunnerCfg()
             play_cfg.num_steps_per_env = 8
-            play_cfg.algorithm.warm_start_checkpoint = "/nonexistent/pretrained.pt"
             play_runner = OnPolicyRunner(vec_env, play_cfg.to_dict(), log_dir=None, device=str(base_env.device))
             play_runner.load(str(ckpt_path))
             with torch.no_grad():
                 torch.testing.assert_close(play_runner.get_inference_policy(device=str(base_env.device))(test_obs[:1]).cpu(), eager_act, atol=1e-6, rtol=1e-6)
                 torch.testing.assert_close(play_runner.alg._raw_critic(test_obs), runner.alg._raw_critic(test_obs), atol=1e-6, rtol=1e-6)
-
-            resume_cfg = X2WalkPPORunnerCfg()
-            resume_cfg.num_steps_per_env = 8
-            resume_cfg.resume = True
-            resume_cfg.algorithm.num_learning_epochs = 2
-            resume_cfg.algorithm.num_mini_batches = 2
-            resume_cfg.algorithm.warm_start_checkpoint = "/nonexistent/pretrained.pt"
-            resume_runner = OnPolicyRunner(vec_env, resume_cfg.to_dict(), log_dir=tmpdir, device=str(base_env.device))
-            resume_runner.load(str(ckpt_path))
-            assert resume_runner.alg._update_step == 2
-            resume_runner.learn(num_learning_iterations=1, init_at_random_ep_len=False)
-            assert resume_runner.alg._update_step == 3
     finally:
         env.close()
 

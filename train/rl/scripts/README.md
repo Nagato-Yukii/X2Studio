@@ -12,23 +12,17 @@ uv pip install --python "$VIRTUAL_ENV/bin/python" --no-deps -e ./train/rl  # fir
 # List registered X2 tasks
 isaaclab list_envs --keyword X2
 
-# Train from scratch
+# Single-stage training from scratch
 isaaclab train --rl_library rsl_rl --task X2-Walk-v0 \
-    --num_envs 4096 --max_iterations 6000 physics=newton_mjwarp
+    --num_envs 8194 --max_iterations 8000 physics=newton_mjwarp
 
-# Train with warm-start from a pretrained single-critic walk checkpoint
-isaaclab train --rl_library rsl_rl --task X2-Walk-v0 \
-    --num_envs 8194 --max_iterations 6000 \
-    agent.algorithm.warm_start_checkpoint=/path/to/pretrained_model.pt \
-    physics=newton_mjwarp
-
-# Resume an existing X2-Walk-v0 run (automatically skips warm-start)
+# Resume an existing X2-Walk-v0 run
 isaaclab train --rl_library rsl_rl --task X2-Walk-v0 \
     --checkpoint latest physics=newton_mjwarp
 
 # Or resume from an explicit checkpoint path
 isaaclab train --rl_library rsl_rl --task X2-Walk-v0 \
-    --checkpoint logs/rsl_rl/x2_walk_ppo/<run_dir>/model_5999.pt physics=newton_mjwarp
+    --checkpoint logs/rsl_rl/x2_walk_ppo/<run_dir>/model_7999.pt physics=newton_mjwarp
 
 # Play / visualize a checkpoint
 isaaclab play --rl_library rsl_rl --task X2-Walk-v0 --checkpoint latest --viz newton

@@ -70,7 +70,8 @@ scene = mdp2.Entity("scene")
 all_bodies = robot.bodies(".*")
 policy_joints = robot.joints(*POLICY_JOINT_NAMES)
 passive_joints = robot.joints(*PASSIVE_JOINT_NAMES)
-hip_roll_yaw_joints = robot.joints(".*_hip_roll_joint", ".*_hip_yaw_joint")
+hip_roll_joints = robot.joints(".*_hip_roll_joint")
+hip_yaw_joints = robot.joints(".*_hip_yaw_joint")
 waist_pr_joints = robot.joints("waist_pitch_joint", "waist_roll_joint")
 waist_yaw_joint = robot.joints("waist_yaw_joint")
 left_shoulder_pitch_joint = robot.joints("left_shoulder_pitch_joint")
@@ -123,16 +124,10 @@ class X2WalkPhysicsCfg(PresetCfg):
     default: NewtonCfg = newton_mjwarp
 
 
-_VEL_LIMIT_RANGES = {
-    "limit_lin_vel_x": (-0.8, 1.0),
-    "limit_lin_vel_y": (-0.5, 0.5),
-    "limit_ang_vel_z": (-1.0, 1.0),
-}
-_FULL_VEL_BOUNDS = {
-    "initial_lin_vel_x": _VEL_LIMIT_RANGES["limit_lin_vel_x"],
-    "initial_lin_vel_y": _VEL_LIMIT_RANGES["limit_lin_vel_y"],
-    "initial_ang_vel_z": _VEL_LIMIT_RANGES["limit_ang_vel_z"],
-    **_VEL_LIMIT_RANGES,
+_VEL_RANGES = {
+    "lin_vel_x": (-0.8, 1.0),
+    "lin_vel_y": (-0.35, 0.35),
+    "ang_vel_z": (-1.0, 1.0),
 }
 
 _VEL_DEADZONE = 0.1
@@ -149,11 +144,9 @@ _STEPPING_INPUTS = {
     "root_link_pose_w": robot.root_link_pose_w,
     "root_com_vel_w": robot.root_com_vel_w,
     "command": mdp2.quantities.effective_target_velocity,
-    "lin_delta": mdp2.term_state("commands.base_velocity", "lin_delta"),
-    "ang_delta": mdp2.term_state("commands.base_velocity", "ang_delta"),
 }
 _STEPPING_PARAMS = {
-    **_FULL_VEL_BOUNDS,
+    **_VEL_RANGES,
     "min_lin_speed": _VEL_DEADZONE,
     "min_ang_speed": _VEL_DEADZONE,
     "zero_cmd_min_lin_speed": _ZERO_CMD_MIN_SPEED,
@@ -234,7 +227,7 @@ _HAND_PULL_PRIV_TERMS: dict[str, mdp2.Observation] = {
     "hand_pull_priv": mdp2.Observation(
         hg_mdp.hand_pull_priv_obs,
         inputs={"hand_pull": mdp2.commands.hand_pull, "task_id": mdp2.commands.task_split},
-        params={"force_scale": 35.0},
+        params={"force_scale": 48.0},
     ),
 }
 
@@ -273,27 +266,10 @@ TASK = mdp2.TaskCfg(
             params={"rel_standing_envs": 0.10},
         ),
         "base_velocity": mdp2.Command(
-            x2_mdp.curriculum_velocity_command,
-            inputs={
-                "standing_env": mdp2.commands.standing_env,
-                "reset_flag": mdp2.term_state("events.mark_episode_reset", "flag"),
-                "root_link_pose_w": robot.root_link_pose_w,
-                "root_com_vel_w": robot.root_com_vel_w,
-            },
+            x2_mdp.deadzone_velocity_command,
+            inputs={"standing_env": mdp2.commands.standing_env},
             resampling_time_range=(6.0, 8.0),
-            params={
-                **_FULL_VEL_BOUNDS,
-                "deadzone": _VEL_DEADZONE,
-                "max_episode_steps": 1000.0,
-                "lin_promote_threshold": 0.72,
-                "ang_promote_threshold": 0.52,
-                "baseline_margin": 0.05,
-                "delta_step": 0.1,
-                "max_lin_delta": 0.0,
-                "max_ang_delta": 0.0,
-                "lin_std": 0.35,
-                "ang_std": 0.40,
-            },
+            params={**_VEL_RANGES, "deadzone": _VEL_DEADZONE, "rel_pure_yaw": 0.15, "pure_yaw_min": 0.20},
         ),
         "hand_pull": mdp2.Command(
             hg_mdp.hand_pull_force_command,
@@ -388,8 +364,8 @@ TASK = mdp2.TaskCfg(
                 "command": mdp2.quantities.effective_target_velocity,
                 "root_com_vel_w": robot.root_com_vel_w,
             },
-            params={"std": 0.40},
-            weight=1.5,
+            params={"std": 0.30},
+            weight=2.0,
         ),
         # -- dual-threshold real-vel stepping gate driven by effective_target_velocity
         "feet_air_time": mdp2.Reward(
@@ -397,15 +373,20 @@ TASK = mdp2.TaskCfg(
             inputs={
                 "current_air_time": contact_forces.current_air_time,
                 "current_contact_time": contact_forces.current_contact_time,
+                "last_air_time": contact_forces.last_air_time,
                 **_STEPPING_INPUTS,
                 "body_ids": foot_sensors,
             },
             params={
-                "threshold": 0.38,
-                "overstay_scale": 0.25,
+                "step_dt": mdp2.step_dt,
+                "target_air_time": 0.26,
+                "air_time_std": 0.08,
+                "min_air_time": 0.10,
+                "max_air_time": 0.32,
+                "overstay_scale": 0.15,
                 **_STEPPING_PARAMS,
             },
-            weight=0.75,
+            weight=1.5,
         ),
         "feet_clearance": mdp2.Reward(
             x2_mdp.feet_clearance_swing,
@@ -418,13 +399,13 @@ TASK = mdp2.TaskCfg(
                 "sensor_ids": foot_sensors,
             },
             params={
-                "target_clearance": 0.06,
+                "target_clearance": 0.05,
                 "std": 0.05,
                 "tanh_mult": 2.0,
                 "force_threshold": 1.0,
                 **_STEPPING_PARAMS,
             },
-            weight=0.5,
+            weight=0.30,
         ),
         "feet_slide": mdp2.Reward(
             core_mdp.feet_slide,
@@ -449,10 +430,10 @@ TASK = mdp2.TaskCfg(
                 "step_dt": mdp2.step_dt,
                 "force_threshold": 1.0,
                 "min_air_time": 0.02,
-                "impact_force_ref": 350.0,
+                "impact_force_ref": 310.0,
                 "impact_window_s": 0.06,
             },
-            weight=-0.5,
+            weight=-1.0,
         ),
         # -- dual-frame posture stability (pelvis + upper torso)
         "flat_orientation_l2": mdp2.Reward(
@@ -467,7 +448,7 @@ TASK = mdp2.TaskCfg(
                 "gravity_w": scene.gravity_w,
                 "body_ids": torso_body,
             },
-            weight=-2.0,
+            weight=-3.0,
         ),
         "lin_vel_z_l2": mdp2.Reward(
             core_mdp.lin_vel_z_l2,
@@ -477,7 +458,7 @@ TASK = mdp2.TaskCfg(
         "ang_vel_xy_l2": mdp2.Reward(
             core_mdp.ang_vel_xy_l2,
             inputs={"root_link_pose_w": robot.root_link_pose_w, "root_com_vel_w": robot.root_com_vel_w},
-            weight=-0.05,
+            weight=-0.22,
         ),
         "base_height_l2": mdp2.Reward(
             core_mdp.base_height_l2,
@@ -486,14 +467,23 @@ TASK = mdp2.TaskCfg(
             weight=-10.0,
         ),
         # -- lateral stability & pull-compliant upper-body deviations
-        "joint_deviation_hip": mdp2.Reward(
+        "joint_deviation_hip_roll": mdp2.Reward(
             core_mdp.joint_deviation_l1,
             inputs={
                 "joint_pos": robot.joint_pos,
-                "joint_ids": hip_roll_yaw_joints,
+                "joint_ids": hip_roll_joints,
                 "default_joint_pos": robot.default_joint_pos,
             },
             weight=-1.0,
+        ),
+        "joint_deviation_hip_yaw": mdp2.Reward(
+            core_mdp.joint_deviation_l1,
+            inputs={
+                "joint_pos": robot.joint_pos,
+                "joint_ids": hip_yaw_joints,
+                "default_joint_pos": robot.default_joint_pos,
+            },
+            weight=-0.4,
         ),
         "joint_deviation_waist_pr": mdp2.Reward(
             hg_mdp.joint_deviation_l1_pull_scaled,
@@ -503,7 +493,7 @@ TASK = mdp2.TaskCfg(
                 "default_joint_pos": robot.default_joint_pos,
                 "hand_pull": mdp2.commands.hand_pull,
             },
-            params={"active_pull_scale": 0.3},
+            params={"active_pull_scale": 0.3, "force_deadband": 14.0},
             weight=-1.0,
         ),
         "joint_deviation_waist_yaw": mdp2.Reward(
@@ -514,7 +504,7 @@ TASK = mdp2.TaskCfg(
                 "default_joint_pos": robot.default_joint_pos,
                 "hand_pull": mdp2.commands.hand_pull,
             },
-            params={"active_pull_scale": 0.3},
+            params={"active_pull_scale": 0.15, "force_deadband": 14.0},
             weight=-1.0,
         ),
         "joint_deviation_shoulder_pitch": mdp2.Reward(
@@ -526,7 +516,7 @@ TASK = mdp2.TaskCfg(
                 "right_joint_ids": right_shoulder_pitch_joint,
                 "hand_pull": mdp2.commands.hand_pull,
             },
-            params={"pulled_scale": 0.0},
+            params={"pulled_scale": 0.0, "force_deadband": 14.0},
             weight=-0.10,
         ),
         "joint_deviation_arms_other": mdp2.Reward(
@@ -538,7 +528,7 @@ TASK = mdp2.TaskCfg(
                 "right_joint_ids": right_arm_other_joints,
                 "hand_pull": mdp2.commands.hand_pull,
             },
-            params={"pulled_scale": 0.0},
+            params={"pulled_scale": 0.0, "force_deadband": 14.0},
             weight=-0.10,
         ),
         # -- smoothness & safety regularization
