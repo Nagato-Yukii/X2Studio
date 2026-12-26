@@ -54,7 +54,58 @@ def validate_robot_spec(spec: dict[str, Any]) -> dict[str, Any]:
     if len(spheres) == 0 or any(len(s) != 4 for s in spheres):
         raise ValueError("foot_collision_spheres must be a non-empty list of [cx, cy, cz, radius] entries")
 
+    if "foot_sole_ref_xy" in spec:
+        ref_xy = spec["foot_sole_ref_xy"]
+        if len(ref_xy) != 2:
+            raise ValueError(f"foot_sole_ref_xy must have 2 entries [x, y], got {ref_xy!r}")
+
+    if "foot_flat_sole_sphere_count" in spec:
+        flat_count = int(spec["foot_flat_sole_sphere_count"])
+        if flat_count <= 0 or flat_count > len(spheres):
+            raise ValueError(
+                f"foot_flat_sole_sphere_count={flat_count} out of range [1, {len(spheres)}]"
+            )
+
+    profiles = spec.get("actuator_profiles", {})
+    if profiles:
+        name_set = set(names)
+        for profile_name, profile_cfg in profiles.items():
+            joint_overrides = profile_cfg.get("joints", {})
+            if not joint_overrides:
+                raise ValueError(f"actuator_profiles.{profile_name} must define a non-empty 'joints' mapping")
+            for joint_name, gains in joint_overrides.items():
+                if joint_name not in name_set:
+                    raise ValueError(
+                        f"actuator_profiles.{profile_name} references unknown joint {joint_name!r}"
+                    )
+                for gain_key in ("kp", "kd"):
+                    if gain_key not in gains or float(gains[gain_key]) < 0.0:
+                        raise ValueError(
+                            f"actuator_profiles.{profile_name}.joints.{joint_name} requires non-negative {gain_key!r}"
+                        )
+
     return spec
+
+
+def get_actuator_profile(profile_name: str, spec: dict[str, Any] | None = None) -> dict[str, dict[str, float]]:
+    """Return ``{joint_name: {'kp': float, 'kd': float}}`` for a named additive actuator profile."""
+    data = load_robot_spec() if spec is None else spec
+    profiles = data.get("actuator_profiles", {})
+    if profile_name not in profiles:
+        raise KeyError(f"Unknown actuator profile {profile_name!r}; available: {sorted(profiles)}")
+    return {
+        joint_name: {"kp": float(gains["kp"]), "kd": float(gains["kd"])}
+        for joint_name, gains in profiles[profile_name]["joints"].items()
+    }
+
+
+def get_sensor_spec(sensor_name: str, spec: dict[str, Any] | None = None) -> dict[str, Any]:
+    """Return the dictionary specification for a named robot sensor from the YAML."""
+    data = load_robot_spec() if spec is None else spec
+    sensors = data.get("sensors", {})
+    if sensor_name not in sensors:
+        raise KeyError(f"Unknown sensor {sensor_name!r}; available: {sorted(sensors)}")
+    return dict(sensors[sensor_name])
 
 
 def get_usd_path(spec: dict[str, Any] | None = None) -> Path:

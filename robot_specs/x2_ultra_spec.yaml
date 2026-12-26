@@ -48,6 +48,12 @@ foot_collision_spheres:
   - [ 0.139,  0.000, -0.066, 0.005]
   - [ 0.128,  0.000, -0.020, 0.005]
 
+# Explicit foothold annotation reference origin in ankle_roll_link XY [m] (midpoint of complete
+# 12-sphere collision envelope [-0.070, +0.144] m -> +0.037 m; 10 coplanar flat-sole spheres span
+# [-0.070, +0.115] m centered at +0.0225 m, preserving true 1.45 cm asymmetry relative to +0.037 m).
+foot_sole_ref_xy: [0.037, 0.0]
+foot_flat_sole_sphere_count: 10
+
 control_model:
   natural_freq_hz: 10.0
   damping_ratio: 2.0
@@ -354,3 +360,33 @@ sensors:
     cam_pitch_offset_deg: 0.0
     cam_roll_offset_deg: 0.0
     cam_yaw_offset_deg: 0.0
+    # Additive nominal optical & site mount spec for perceptive locomotion.
+    parent_body: head_pitch_link
+    site_name: rgbd_head_front_Link
+    site_prim_rel: Geometry/pelvis/waist_yaw_link/waist_pitch_link/torso_link/head_yaw_link/head_pitch_link/rgbd_head_front_Link
+    # Exact USD scalar-first (w, x, y, z) orient of rgbd_head_front_Link from payloads/base.usda:1516.
+    site_quat_wxyz_usd: [0.29884467, 0.640851, 0.64085335, 0.29884577]
+    # Single 180 deg local optical-Z rotation in Isaac Lab XYZW format for upright ROS optical axes
+    # (+X right, +Y down, +Z forward/down 40 deg).
+    optical_rot_xyzw: [0.0, 0.0, 1.0, 0.0]
+    clearance_offset_optical_z: 0.0
+    focal_length_mm: 1.93
+    horizontal_aperture_mm: 3.663
+    depth_range_m: [0.28, 2.0]
+    raw_clip_range_m: [0.05, 8.0]
+    nominal_resolution_hw: [48, 64]
+    nominal_fps_range: [15.0, 25.0]
+    latency_steps_range: [1, 2]
+
+# Named additive actuator overrides (X2-Walk-v0 default passive head Kp=0.0, Kd=1.5 remains untouched).
+actuator_profiles:
+  perceptive_head:
+    mode: pd_hold
+    # Effort limits (2.34 / 0.54 Nm), velocity limits, and armature (0.001) inherit from joints.* above.
+    joints:
+      head_yaw_joint:
+        kp: 8.0
+        kd: 0.5
+      head_pitch_joint:
+        kp: 6.0
+        kd: 0.4

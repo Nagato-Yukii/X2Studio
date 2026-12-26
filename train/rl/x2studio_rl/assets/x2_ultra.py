@@ -9,14 +9,18 @@ Motor-armature PD model (DreamWaQ / BeyondMimic 2nd-order):
 
 from __future__ import annotations
 
+import math
+from typing import Any
+
 from isaaclab_isaacsim.sim.schemas import PhysxArticulationCfg, PhysxRigidBodyCfg
 from isaaclab_newton.sim.schemas import NewtonArticulationCfg
 
 import isaaclab.sim as sim_utils
 from isaaclab.actuators import ImplicitActuatorCfg
 from isaaclab.assets.articulation import ArticulationCfg
+from isaaclab.utils import replace
 
-from x2studio_rl.spec import get_usd_path, load_robot_spec
+from x2studio_rl.spec import get_actuator_profile, get_sensor_spec, get_usd_path, load_robot_spec
 
 _SPEC = load_robot_spec()
 _USD_PATH = str(get_usd_path(_SPEC))
@@ -35,6 +39,77 @@ SPAWN_BASE_HEIGHT: float = float(_SPEC["spawn_base_height"])
 FOOT_COLLISION_SPHERES: tuple[tuple[float, float, float, float], ...] = tuple(
     (float(s[0]), float(s[1]), float(s[2]), float(s[3])) for s in _SPEC["foot_collision_spheres"]
 )
+
+# Explicit foothold reference origin & asymmetric 10-sphere flat-sole geometry.
+FOOT_SOLE_REF_XY: tuple[float, float] = (
+    float(_SPEC["foot_sole_ref_xy"][0]),
+    float(_SPEC["foot_sole_ref_xy"][1]),
+)
+FOOT_SOLE_REF_LOCAL: tuple[float, float, float] = (
+    FOOT_SOLE_REF_XY[0],
+    FOOT_SOLE_REF_XY[1],
+    -FOOT_SOLE_OFFSET_Z,
+)
+_FLAT_SOLE_COUNT: int = int(_SPEC["foot_flat_sole_sphere_count"])
+FOOT_FLAT_SOLE_SPHERES: tuple[tuple[float, float, float, float], ...] = tuple(
+    s for s in FOOT_COLLISION_SPHERES if abs((s[2] - s[3]) + FOOT_SOLE_OFFSET_Z) < 1.0e-4
+)
+if len(FOOT_FLAT_SOLE_SPHERES) != _FLAT_SOLE_COUNT:
+    raise ValueError(
+        f"Expected {_FLAT_SOLE_COUNT} coplanar flat-sole spheres at bottom z=-{FOOT_SOLE_OFFSET_Z}, "
+        f"found {len(FOOT_FLAT_SOLE_SPHERES)}"
+    )
+# Exact asymmetric 10 coplanar flat-sole sphere offsets (sphere_xy - FOOT_SOLE_REF_XY).
+FOOT_FLAT_SOLE_OFFSETS_XY: tuple[tuple[float, float], ...] = tuple(
+    (round(s[0] - FOOT_SOLE_REF_XY[0], 6), round(s[1] - FOOT_SOLE_REF_XY[1], 6))
+    for s in FOOT_FLAT_SOLE_SPHERES
+)
+# Forward toe-tip sphere offset relative to FOOT_SOLE_REF_XY for stair-riser / cliff edge risk.
+_FORWARD_TOE_SPHERE = max(FOOT_COLLISION_SPHERES, key=lambda s: s[0])
+FOOT_FORWARD_TOE_OFFSET_XY: tuple[float, float] = (
+    round(_FORWARD_TOE_SPHERE[0] - FOOT_SOLE_REF_XY[0], 6),
+    round(_FORWARD_TOE_SPHERE[1] - FOOT_SOLE_REF_XY[1], 6),
+)
+
+
+def _normalize_quat_xyzw(q: tuple[float, float, float, float]) -> tuple[float, float, float, float]:
+    n = math.sqrt(q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3])
+    if n < 1.0e-8:
+        raise ValueError(f"Degenerate quaternion: {q}")
+    return (q[0] / n, q[1] / n, q[2] / n, q[3] / n)
+
+
+def _quat_mul_xyzw(
+    a: tuple[float, float, float, float], b: tuple[float, float, float, float]
+) -> tuple[float, float, float, float]:
+    ax, ay, az, aw = a
+    bx, by, bz, bw = b
+    return _normalize_quat_xyzw(
+        (
+            aw * bx + ax * bw + ay * bz - az * by,
+            aw * by - ax * bz + ay * bw + az * bx,
+            aw * bz + ax * by - ay * bx + az * bw,
+            aw * bw - ax * bx - ay * by - az * bz,
+        )
+    )
+
+
+# Nominal head RGB-D mount & optical conventions (single source of truth from YAML).
+RGBD_HEAD_FRONT_SPEC: dict[str, Any] = get_sensor_spec("rgbd_head_front", _SPEC)
+RGBD_HEAD_FRONT_POS_IN_HEAD: tuple[float, float, float] = tuple(float(v) for v in RGBD_HEAD_FRONT_SPEC["cam_pos"])
+_SITE_QUAT_WXYZ = tuple(float(v) for v in RGBD_HEAD_FRONT_SPEC["site_quat_wxyz_usd"])
+# Explicit USD scalar-first (w, x, y, z) -> Isaac Lab / Warp (x, y, z, w) conversion.
+RGBD_HEAD_FRONT_SITE_QUAT_XYZW_IN_HEAD: tuple[float, float, float, float] = _normalize_quat_xyzw(
+    (_SITE_QUAT_WXYZ[1], _SITE_QUAT_WXYZ[2], _SITE_QUAT_WXYZ[3], _SITE_QUAT_WXYZ[0])
+)
+_OPTICAL_ROT_XYZW = _normalize_quat_xyzw(tuple(float(v) for v in RGBD_HEAD_FRONT_SPEC["optical_rot_xyzw"]))
+# Upright ROS optical frame (+X right, +Y down, +Z forward/down 40 deg) in head_pitch_link frame.
+RGBD_HEAD_FRONT_ROS_QUAT_XYZW_IN_HEAD: tuple[float, float, float, float] = _quat_mul_xyzw(
+    RGBD_HEAD_FRONT_SITE_QUAT_XYZW_IN_HEAD, _OPTICAL_ROT_XYZW
+)
+
+# Additive perceptive-head PD profile (limits and armature remain canonical from joints.*).
+PERCEPTIVE_HEAD_PROFILE: dict[str, dict[str, float]] = get_actuator_profile("perceptive_head", _SPEC)
 
 # Joint groups (MuJoCo hardware order within each group)
 LEG_JOINT_NAMES: tuple[str, ...] = tuple(_NAMES[:12])
@@ -105,16 +180,23 @@ _WRIST_HAND_DAMPED_JOINTS: tuple[str, ...] = (
 )
 
 
-def _group_actuator(joint_names: tuple[str, ...]) -> ImplicitActuatorCfg:
+def _group_actuator(
+    joint_names: tuple[str, ...],
+    *,
+    kp_overrides: dict[str, float] | None = None,
+    kd_overrides: dict[str, float] | None = None,
+) -> ImplicitActuatorCfg:
     armatures = {_ARMATURE[n] for n in joint_names}
     if len(armatures) != 1:
         raise ValueError(f"Actuator group must share a single armature value, got {armatures} for {joint_names}")
+    stiffness = {n: (_KP[n] if kp_overrides is None or n not in kp_overrides else kp_overrides[n]) for n in joint_names}
+    damping = {n: (_KD[n] if kd_overrides is None or n not in kd_overrides else kd_overrides[n]) for n in joint_names}
     return ImplicitActuatorCfg(
         joint_names_expr=list(joint_names),
         joint_effort_limit={n: _EFFORT[n] for n in joint_names},
         joint_velocity_limit={n: _VELOCITY[n] for n in joint_names},
-        stiffness={n: _KP[n] for n in joint_names},
-        damping={n: _KD[n] for n in joint_names},
+        stiffness=stiffness,
+        damping=damping,
         armature=next(iter(armatures)),
     )
 
@@ -156,5 +238,23 @@ X2_ULTRA_CFG = ArticulationCfg(
         "wrist_hand_damped": _group_actuator(_WRIST_HAND_DAMPED_JOINTS),
         # Non-policy head: pure damping (Kp=0.0, Kd=1.5); armature=0.001 is empirical (NOT provided by AgiBot).
         "head_damped": _group_actuator(HEAD_JOINT_NAMES),
+    },
+)
+
+# Perceptive locomotion variant: identical 23 policy joints + 6 damped wrists + PD-held head from
+# actuator_profiles.perceptive_head (Kp_yaw=8.0/Kd_yaw=0.5, Kp_pitch=6.0/Kd_pitch=0.4, limits 2.34/0.54 Nm).
+X2_ULTRA_PERCEPTIVE_CFG = replace(
+    X2_ULTRA_CFG,
+    actuators={
+        "pf96": _group_actuator(_PF96_JOINTS),
+        "pf74": _group_actuator(_PF74_JOINTS),
+        "pf59_active": _group_actuator(_PF59_ACTIVE_JOINTS),
+        "wrist_yaw_damped": _group_actuator(_WRIST_YAW_DAMPED_JOINTS),
+        "wrist_hand_damped": _group_actuator(_WRIST_HAND_DAMPED_JOINTS),
+        "head_perceptive": _group_actuator(
+            HEAD_JOINT_NAMES,
+            kp_overrides={n: PERCEPTIVE_HEAD_PROFILE[n]["kp"] for n in HEAD_JOINT_NAMES},
+            kd_overrides={n: PERCEPTIVE_HEAD_PROFILE[n]["kd"] for n in HEAD_JOINT_NAMES},
+        ),
     },
 )
