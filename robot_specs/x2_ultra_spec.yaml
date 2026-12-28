@@ -390,3 +390,16 @@ actuator_profiles:
       head_pitch_joint:
         kp: 6.0
         kd: 0.4
+  duet_upper_body:
+    mode: pd_hold
+    # Wrist PF59/HAND gains use the same 10 Hz, damping ratio 2 armature formula.
+    # The physical pitch dummy is a zero-reference servo in the USD articulation.
+    joints:
+      left_wrist_yaw_joint: {kp: 12.804825, kd: 0.815180}
+      right_wrist_yaw_joint: {kp: 12.804825, kd: 0.815180}
+      left_wrist_pitch_joint: {kp: 80.543868, kd: 5.127582}
+      right_wrist_pitch_joint: {kp: 80.543868, kd: 5.127582}
+      left_wrist_roll_joint: {kp: 80.543868, kd: 5.127582}
+      right_wrist_roll_joint: {kp: 80.543868, kd: 5.127582}
+      head_yaw_joint: {kp: 8.0, kd: 0.5}
+      head_pitch_joint: {kp: 6.0, kd: 0.4}

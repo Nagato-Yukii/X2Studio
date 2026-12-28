@@ -1,3 +1,3 @@
-"""Locomotion task family (`walk`)."""
+"""Locomotion task family."""
 
-from . import dreamwaq, walk  # noqa: F401
+from . import dreamwaq, duet, walk  # noqa: F401
