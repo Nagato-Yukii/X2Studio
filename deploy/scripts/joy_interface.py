@@ -282,7 +282,9 @@ class JoyInterface(Node):
             self._sync_axes()
 
     def on_focus_out(self, event: tk.Event) -> None:
-        if event.widget is self.root and (self.pressed_keys or self.drag_vx != 0.0 or self.drag_vy != 0.0):
+        if event.widget is self.root and (
+            self.pressed_keys or self.drag_vx != 0.0 or self.drag_vy != 0.0 or self.btn_wz != 0.0
+        ):
             self.stop_movement()
 
     def stop_movement(self) -> None:
