@@ -31,6 +31,8 @@ A blind rough-terrain & stair locomotion policy (**410-dim actor input = 82×5 s
 - **Decoupled Context-Aided Estimator (`DreamWaQPPO`)**: Encodes 5-step proprioceptive history (including 0.8 s gait phase clock) into an explicit 3D base velocity estimate (gradient-decoupled from VAE reconstruction) and a 16D terrain latent `z`. Training-only critic, decoder, and variance heads are dropped at ONNX export.
 - **Latency & Standing Robustness**: Trained with discrete `0 / 20 / 40 ms` action delay randomization, dual-threshold quiet-standing gait gating, 12-sphere terrain-relative foot swing clearance, and 10-substep uncapped contact force regularization.
 
+![X2-DreamWaQ-v0 Network Architecture](docs/dreamwaq_architecture.png)
+
 ## Quickstart
 
 ```bash
