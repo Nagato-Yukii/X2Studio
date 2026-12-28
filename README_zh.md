@@ -9,6 +9,7 @@
 | 模型 | 功能与范围 | 权重 |
 | --- | --- | --- |
 | `walk` (`X2-Walk-v0`) | 平地全向行走、稳站与拉手跟走，真机可行 | [`models/walk/policy.onnx`](models/walk/policy.onnx) |
+| `dreamwaq` (`X2-DreamWaQ-v0`) | 盲走复杂地形与上下楼梯（抗 0–40 ms 控制延迟） | [`models/dreamwaq/policy.onnx`](models/dreamwaq/policy.onnx) |
 
 ## 任务简介
 
@@ -23,6 +24,13 @@
 
 ![X2-Walk-v0 网络架构](docs/walk_architecture.png)
 
+### (2) `dreamwaq`（`X2-DreamWaQ-v0`）
+
+盲走复杂地形与上下楼梯策略（**410 维 Actor 输入 = 82×5 step-major 历史帧 -> 23 维无裁剪动作**，其余 8 个手腕与头部被动关节采用纯阻尼 `Kp=0, Kd=1.5`），在 9 类程序化复杂地形（最高 23 cm 上下楼梯、随机台阶盒、粗糙地面、波浪、斜坡、双深坑高台）上训练：
+
+- **梯度解耦上下文估计器（`DreamWaQPPO`）**：从 5 步本体感知历史（含 0.8 s 步态相位时钟）编码显式 3D 基座速度估计（与 VAE 重建梯度解耦）与 16 维地形隐变量 `z`；导出 ONNX 时移除训练期 Critic、Decoder 与方差头。
+- **延迟与静立鲁棒性**：结合 `0 / 20 / 40 ms` 离散动作延迟随机化、双阈值零速静立门控、12 球面局部地形相对抬脚净空奖励及 10 子步无上限落脚冲击力惩罚。
+
 ## 快速开始
 
 ```bash
@@ -36,6 +44,10 @@ isaaclab list_envs --keyword X2
 # 单阶段从零训练（8 GB 显存建议改用 --num_envs 512）
 isaaclab train --rl_library rsl_rl --task X2-Walk-v0 \
     --num_envs 8194 --max_iterations 8000 physics=newton_mjwarp
+
+# 复杂地形盲走 DreamWaQ 训练
+isaaclab train --rl_library rsl_rl --task X2-DreamWaQ-v0 \
+    --num_envs 4096 --max_iterations 20000 physics=newton_mjwarp
 
 # 可视化评估权重
 isaaclab play --rl_library rsl_rl --task X2-Walk-v0 --checkpoint latest --viz newton

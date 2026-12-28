@@ -9,6 +9,7 @@ Locomotion RL training workspace for **AgiBot X2 Ultra (31-DoF)** targeting **Is
 | Model | Summary | Checkpoint |
 | --- | --- | --- |
 | `walk` (`X2-Walk-v0`) | Flat-ground omni-walk, stand & hand-guide (Sim2Real ready) | [`models/walk/policy.onnx`](models/walk/policy.onnx) |
+| `dreamwaq` (`X2-DreamWaQ-v0`) | Blind rough-terrain & stair locomotion (0–40 ms latency robust) | [`models/dreamwaq/policy.onnx`](models/dreamwaq/policy.onnx) |
 
 ## Task Overview
 
@@ -23,6 +24,13 @@ A single 23-DoF locomotion policy (**390-dim actor input -> 23-dim normalized ac
 
 ![X2-Walk-v0 Network Architecture](docs/walk_architecture.png)
 
+### (2) `dreamwaq` (`X2-DreamWaQ-v0`)
+
+A blind rough-terrain & stair locomotion policy (**410-dim actor input = 82×5 step-major history -> 23-dim unclipped actions**, with 8 passive wrist/head joints in pure damping `Kp=0, Kd=1.5`) trained across nine procedural rough terrains (ascending/descending stairs up to 23 cm, random boxes, random rough, waves, slopes, and double pits):
+
+- **Decoupled Context-Aided Estimator (`DreamWaQPPO`)**: Encodes 5-step proprioceptive history (including 0.8 s gait phase clock) into an explicit 3D base velocity estimate (gradient-decoupled from VAE reconstruction) and a 16D terrain latent `z`. Training-only critic, decoder, and variance heads are dropped at ONNX export.
+- **Latency & Standing Robustness**: Trained with discrete `0 / 20 / 40 ms` action delay randomization, dual-threshold quiet-standing gait gating, 12-sphere terrain-relative foot swing clearance, and 10-substep uncapped contact force regularization.
+
 ## Quickstart
 
 ```bash
@@ -36,6 +44,10 @@ isaaclab list_envs --keyword X2
 # Single-stage training from scratch (use --num_envs 512 on 8 GB GPUs)
 isaaclab train --rl_library rsl_rl --task X2-Walk-v0 \
     --num_envs 8194 --max_iterations 8000 physics=newton_mjwarp
+
+# Blind rough-terrain DreamWaQ training
+isaaclab train --rl_library rsl_rl --task X2-DreamWaQ-v0 \
+    --num_envs 4096 --max_iterations 20000 physics=newton_mjwarp
 
 # Visualize a checkpoint
 isaaclab play --rl_library rsl_rl --task X2-Walk-v0 --checkpoint latest --viz newton
