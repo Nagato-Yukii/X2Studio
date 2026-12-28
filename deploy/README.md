@@ -64,7 +64,8 @@ FSM sequence: **`Start / Stop Control`** (`DEFAULT -> LIE`) -> **`Mode Switch`**
 Registered policies & deploy command clamps (`x2_walk.yaml` / `joy_interface.py`, zero-command deadzone `0.05`):
 - **`Walk`** (`models/walk/policy.onnx`, `390 = 78 × 5` `term_major`, `/walk_mode`, gamepad `X`): `vx ∈ [-0.8, 1.0] m/s`, `vy ∈ [-0.30, 0.30] m/s`, `wz ∈ [-1.0, 1.0] rad/s`.
 - **`DreamWaQ`** (`models/dreamwaq/policy.onnx`, `410 = 82 × 5` `step_major` + `0.8 s` gait clock + `[-100, 100]` clip, `/dreamwaq_mode`, gamepad `RB + A`): conservative deploy limits `vx ∈ [-0.5, 0.8] m/s`, `vy ∈ [-0.35, 0.35] m/s`, `wz ∈ [-1.0, 1.0] rad/s` (training sampled up to `vx ∈ [-0.6, 1.0]`, `vy ∈ [-0.50, 0.50]`, `wz ∈ [-1.57, 1.57]`).
-- Physical USB gamepad (`joy.yaml`, enabled with `use_joy_teleop:=true`) scales stick inputs to `vx ±0.8`, `vy ±0.30`, `wz ±1.0` (`LB` deadman); active controller policy clamps still enforce per-policy bounds (e.g., `vx >= -0.5` in `DreamWaQ`).
+- Physical USB gamepad (`joy.yaml`, enabled with `use_joy_teleop:=true`) scales stick inputs to `vx ±0.8`, `vy ±0.30`, `wz ±1.0` (`LB` deadman); active controller policy clamps still enforce per-policy bounds (e.g., `vx >= -0.5` in `DreamWaQ`). Releasing `LB` immediately zeroes `/cmd_vel`, and a `0.5 s` `cmd_vel` watchdog (`SafetyCfg.cmd_vel_timeout_s`) zeroes velocity if teleop stops or disconnects.
+- GUI teleop (`joy_interface.py`): keyboard `W/S` (`vx`), `A/D` (lateral strafe `vy`), `Q/E` (yaw turn `wz`), `Space` (stop); mouse drag controls `vx` (up/down) and lateral strafe `vy` (left/right).
 
 Hardware notes:
 - **Pelvis IMU**: `legged_system` subscribes to `/aima/hal/imu/torso/state`, which on X2 Ultra is physically mounted on the pelvis (`frame_id: base_link`, below the waist joints; distinct from `/aima/hal/imu/chest/state`), matching training root observations.

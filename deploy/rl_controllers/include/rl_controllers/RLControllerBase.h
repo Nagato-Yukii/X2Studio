@@ -80,6 +80,8 @@ class RLControllerBase : public controller_interface::ControllerInterface {
   void processPendingModeRequests(const rclcpp::Time& time);
   void captureInterpStartPos();
   void clearPendingRequests();
+  void zeroVelocityCommand();
+  void enforceCommandWatchdog();
 
   std::vector<std::string> joint_names_;
   std::vector<std::string> command_interface_types_;
@@ -115,13 +117,20 @@ class RLControllerBase : public controller_interface::ControllerInterface {
   rclcpp::Clock steadyClock_{RCL_STEADY_TIME};
   rclcpp::Time switchTime_{0, 0, RCL_STEADY_TIME};
 
-  // Tilt / fall safety guard
+  // Lock-free velocity command deadman + timeout watchdog
+  std::atomic<int64_t> last_cmd_vel_ns_{0};
+  std::atomic_bool joy_deadman_pressed_{false};
+
+  // Tilt / fall safety guard & command watchdog
   bool tiltProtectionEnabled_{true};
   double maxTiltDeg_{60.0};
   double maxTiltCos_{0.5};
   int tiltHoldCycles_{5};
   double fallDampingKd_{3.0};
   double defaultDampingKd_{0.5};
+  double cmdVelTimeoutSec_{0.5};
+  int64_t cmdVelTimeoutNs_{500000000LL};
+  int joyDeadmanButton_{4};
   bool tiltProtectionArmed_{false};
   int tiltExceedCount_{0};
 

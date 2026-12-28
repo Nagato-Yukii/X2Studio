@@ -127,13 +127,18 @@ controller_interface::CallbackReturn RLControllerBase::on_init() {
   tiltHoldCycles_ = std::max(1, static_cast<int>(auto_declare<int>("SafetyCfg.tilt_hold_cycles", 5)));
   fallDampingKd_ = std::max(0.0, auto_declare<double>("SafetyCfg.damping_kd", 3.0));
   defaultDampingKd_ = std::max(0.0, auto_declare<double>("SafetyCfg.default_damping_kd", 0.5));
+  cmdVelTimeoutSec_ = std::max(0.0, auto_declare<double>("SafetyCfg.cmd_vel_timeout_s", 0.5));
+  cmdVelTimeoutNs_ = static_cast<int64_t>(cmdVelTimeoutSec_ * 1.0e9);
+  joyDeadmanButton_ = static_cast<int>(auto_declare<int>("SafetyCfg.joy_deadman_button", 4));
   maxTiltCos_ = std::cos(std::clamp(maxTiltDeg_, 1.0, 89.0) * M_PI / 180.0);
 
   RCLCPP_INFO_STREAM(get_node()->get_logger(),
                      "[SafetyCfg] tilt_protection=" << (tiltProtectionEnabled_ ? "ON" : "OFF")
                                                     << ", max_tilt_deg=" << maxTiltDeg_
                                                     << ", hold_cycles=" << tiltHoldCycles_
-                                                    << ", damping_kd=" << fallDampingKd_);
+                                                    << ", damping_kd=" << fallDampingKd_
+                                                    << ", cmd_vel_timeout_s=" << cmdVelTimeoutSec_
+                                                    << ", joy_deadman_button=" << joyDeadmanButton_);
 
   if (static_cast<int>(joint_names_.size()) != kNumRobotJoints) {
     RCLCPP_ERROR_STREAM(get_node()->get_logger(),
@@ -309,6 +314,8 @@ void RLControllerBase::starting() {
   switchTime_ = steadyClock_.now();
   tiltProtectionArmed_ = false;
   tiltExceedCount_ = 0;
+  joy_deadman_pressed_.store(false);
+  zeroVelocityCommand();
 }
 
 void RLControllerBase::processPendingModeRequests(const rclcpp::Time& time) {
@@ -336,6 +343,7 @@ void RLControllerBase::processPendingModeRequests(const rclcpp::Time& time) {
     } else {
       start_control_ = false;
       active_policy_idx_ = -1;
+      zeroVelocityCommand();
       mode_ = Mode::DEFAULT;
       RCLCPP_INFO_STREAM(get_node()->get_logger(), "Stop Control -> DEFAULT");
     }
@@ -347,6 +355,7 @@ void RLControllerBase::processPendingModeRequests(const rclcpp::Time& time) {
     if (mode_ == Mode::POLICY) {
       captureInterpStartPos();
       active_policy_idx_ = -1;
+      zeroVelocityCommand();
       mode_ = Mode::STAND;
       RCLCPP_INFO_STREAM(get_node()->get_logger(), "POLICY -> STAND");
       switchTime_ = now;
@@ -396,6 +405,7 @@ void RLControllerBase::processPendingModeRequests(const rclcpp::Time& time) {
       simResetPublisher_->publish(std_msgs::msg::Empty{});
       tiltProtectionArmed_ = false;
       tiltExceedCount_ = 0;
+      zeroVelocityCommand();
       active_policy_idx_ = req_policy;
       target.state->onEnter(time, /*hot_switch=*/false);
       mode_ = Mode::POLICY;
@@ -436,6 +446,7 @@ controller_interface::return_type RLControllerBase::update(const rclcpp::Time& t
 
   if (emergency_stop_.exchange(false)) {
     clearPendingRequests();
+    zeroVelocityCommand();
     start_control_ = false;
     active_policy_idx_ = -1;
     tiltProtectionArmed_ = false;
@@ -443,6 +454,7 @@ controller_interface::return_type RLControllerBase::update(const rclcpp::Time& t
     mode_ = Mode::DAMPING;
   } else if (checkTiltProtection()) {
     clearPendingRequests();
+    zeroVelocityCommand();
     start_control_ = false;
     active_policy_idx_ = -1;
     tiltProtectionArmed_ = false;
@@ -522,6 +534,7 @@ void RLControllerBase::handlePolicyMode(const rclcpp::Time& time) {
     handleStandMode();
     return;
   }
+  enforceCommandWatchdog();
   active.state->step(time, propri_, rawCommand_, hybridJointHandles_);
 }
 
@@ -614,13 +627,49 @@ void RLControllerBase::updateStateEstimation(const rclcpp::Time& /*time*/, const
   rlPlannedTorquePublisher_->publish(createFloat64MultiArrayFromVector(outputTorque));
 }
 
+void RLControllerBase::zeroVelocityCommand() {
+  rawCommand_.x.store(0.0, std::memory_order_relaxed);
+  rawCommand_.y.store(0.0, std::memory_order_relaxed);
+  rawCommand_.yaw.store(0.0, std::memory_order_relaxed);
+  last_cmd_vel_ns_.store(0, std::memory_order_release);
+}
+
+void RLControllerBase::enforceCommandWatchdog() {
+  const int64_t last_ns = last_cmd_vel_ns_.load(std::memory_order_acquire);
+  if (last_ns <= 0) {
+    rawCommand_.x.store(0.0, std::memory_order_relaxed);
+    rawCommand_.y.store(0.0, std::memory_order_relaxed);
+    rawCommand_.yaw.store(0.0, std::memory_order_relaxed);
+    return;
+  }
+  if (cmdVelTimeoutNs_ > 0) {
+    const int64_t now_ns = steadyClock_.now().nanoseconds();
+    if ((now_ns - last_ns) > cmdVelTimeoutNs_) {
+      zeroVelocityCommand();
+    }
+  }
+}
+
 void RLControllerBase::cmdVelCallback(const geometry_msgs::msg::Twist::SharedPtr msg) {
-  rawCommand_.x = static_cast<double>(msg->linear.x);
-  rawCommand_.y = static_cast<double>(msg->linear.y);
-  rawCommand_.yaw = static_cast<double>(msg->angular.z);
+  if (!msg) {
+    return;
+  }
+  rawCommand_.x.store(static_cast<double>(msg->linear.x), std::memory_order_relaxed);
+  rawCommand_.y.store(static_cast<double>(msg->linear.y), std::memory_order_relaxed);
+  rawCommand_.yaw.store(static_cast<double>(msg->angular.z), std::memory_order_relaxed);
+  last_cmd_vel_ns_.store(steadyClock_.now().nanoseconds(), std::memory_order_release);
 }
 
 void RLControllerBase::joyInfoCallback(const sensor_msgs::msg::Joy::SharedPtr msg) {
+  if (!msg) {
+    return;
+  }
+  if (joyDeadmanButton_ >= 0 && msg->buttons.size() > static_cast<std::size_t>(joyDeadmanButton_)) {
+    const bool pressed = (msg->buttons[static_cast<std::size_t>(joyDeadmanButton_)] != 0);
+    if (joy_deadman_pressed_.exchange(pressed, std::memory_order_acq_rel) && !pressed) {
+      zeroVelocityCommand();
+    }
+  }
   if (msg->buttons.size() > 7 && msg->buttons[7] == 0) start_control_latched_.store(false);
   if (msg->buttons.size() > 0 && msg->buttons[0] == 0) switch_mode_latched_.store(false);
   if (msg->buttons.size() > 3 && msg->buttons[3] == 0) position_control_latched_.store(false);

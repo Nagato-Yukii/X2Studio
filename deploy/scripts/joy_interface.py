@@ -44,6 +44,10 @@ class JoyInterface(Node):
         self.joy_msg.buttons = [0] * 8
 
         self.cmd_vel_msg = Twist()
+        self.pressed_keys: set[str] = set()
+        self.drag_vx = 0.0
+        self.drag_vy = 0.0
+        self.btn_wz = 0.0
         self.joystick_canvas = None
         self.joystick_handle = None
         self.joystick_center_x = 75
@@ -92,6 +96,7 @@ class JoyInterface(Node):
         self.root.protocol("WM_DELETE_WINDOW", self.on_closing)
         self.root.bind_all("<KeyPress>", self.on_key_press)
         self.root.bind_all("<KeyRelease>", self.on_key_release)
+        self.root.bind("<FocusOut>", self.on_focus_out)
         self.root.focus_set()
 
     def create_joystick(self, parent: tk.Frame) -> None:
@@ -117,18 +122,25 @@ class JoyInterface(Node):
 
         tk.Label(
             frame,
-            text="Keys: ↑↓ vx  |  ←→ wz  |  Q/E strafe vy  |  Space stop",
+            text="Keys: W/S vx  |  A/D strafe vy  |  Q/E turn wz  |  Space stop",
             bg="#f4f6f8",
             fg="#2563eb",
             font=("Arial", 10, "bold"),
-        ).pack(pady=(4, 10))
+        ).pack(pady=(4, 2))
+        tk.Label(
+            frame,
+            text="Mouse Drag: Up/Down vx  |  Left/Right strafe vy",
+            bg="#f4f6f8",
+            fg="#475569",
+            font=("Arial", 9),
+        ).pack(pady=(0, 8))
 
-        tk.Label(frame, text="Lateral Strafe (vy):", bg="#f4f6f8", fg="#475569").pack()
+        tk.Label(frame, text="Yaw Turn (wz):", bg="#f4f6f8", fg="#475569").pack()
         btn_row = tk.Frame(frame, bg="#f4f6f8")
         btn_row.pack(pady=4)
-        tk.Button(btn_row, text="Left (+vy)", command=lambda: self.set_strafe(1.0), bg="#FF9800", fg="white", width=9).pack(side="left", padx=4)
-        tk.Button(btn_row, text="Zero", command=lambda: self.set_strafe(0.0), bg="#64748b", fg="white", width=7).pack(side="left", padx=4)
-        tk.Button(btn_row, text="Right (-vy)", command=lambda: self.set_strafe(-1.0), bg="#FF9800", fg="white", width=9).pack(side="left", padx=4)
+        tk.Button(btn_row, text="Turn L (+wz)", command=lambda: self.set_yaw(1.0), bg="#FF9800", fg="white", width=11).pack(side="left", padx=4)
+        tk.Button(btn_row, text="Zero", command=lambda: self.set_yaw(0.0), bg="#64748b", fg="white", width=7).pack(side="left", padx=4)
+        tk.Button(btn_row, text="Turn R (-wz)", command=lambda: self.set_yaw(-1.0), bg="#FF9800", fg="white", width=11).pack(side="left", padx=4)
 
         self.cmd_label = tk.Label(
             frame,
@@ -209,8 +221,17 @@ class JoyInterface(Node):
         self.emergency_stop_pub.publish(Float32(data=1.0))
         self.get_logger().warn("Triggered /emergency_stop")
 
-    def set_strafe(self, value: float) -> None:
-        self.joy_msg.axes[3] = clamp(value, -1.0, 1.0)
+    def set_yaw(self, value: float) -> None:
+        self.btn_wz = clamp(value, -1.0, 1.0)
+        self._sync_axes()
+
+    def _sync_axes(self) -> None:
+        key_vx = (1.0 if "w" in self.pressed_keys else 0.0) - (1.0 if "s" in self.pressed_keys else 0.0)
+        key_vy = (1.0 if "a" in self.pressed_keys else 0.0) - (1.0 if "d" in self.pressed_keys else 0.0)
+        key_wz = (1.0 if "q" in self.pressed_keys else 0.0) - (1.0 if "e" in self.pressed_keys else 0.0)
+        self.joy_msg.axes[1] = clamp(key_vx + self.drag_vx, -1.0, 1.0)  # vx
+        self.joy_msg.axes[3] = clamp(key_vy + self.drag_vy, -1.0, 1.0)  # vy (strafe)
+        self.joy_msg.axes[0] = clamp(key_wz + self.btn_wz, -1.0, 1.0)   # wz (yaw)
         self.update_cmd_vel()
 
     def on_joystick_drag(self, event: tk.Event) -> None:
@@ -228,13 +249,13 @@ class JoyInterface(Node):
             self.joystick_center_x + dx + hs,
             self.joystick_center_y + dy + hs,
         )
-        self.joy_msg.axes[0] = -dx / self.joystick_radius  # yaw
-        self.joy_msg.axes[1] = -dy / self.joystick_radius  # vx
-        self.update_cmd_vel()
+        self.drag_vx = -dy / self.joystick_radius  # up=+vx, down=-vx
+        self.drag_vy = -dx / self.joystick_radius  # left=+vy, right=-vy
+        self._sync_axes()
 
     def on_joystick_release(self, _event: tk.Event) -> None:
-        self.joy_msg.axes[0] = 0.0
-        self.joy_msg.axes[1] = 0.0
+        self.drag_vx = 0.0
+        self.drag_vy = 0.0
         hs = self.joystick_handle_size
         self.joystick_canvas.coords(
             self.joystick_handle,
@@ -243,38 +264,41 @@ class JoyInterface(Node):
             self.joystick_center_x + hs,
             self.joystick_center_y + hs,
         )
-        self.update_cmd_vel()
+        self._sync_axes()
 
     def on_key_press(self, event: tk.Event) -> None:
         key = event.keysym.lower()
-        if key == "up":
-            self.joy_msg.axes[1] = 1.0
-        elif key == "down":
-            self.joy_msg.axes[1] = -1.0
-        elif key == "left":
-            self.joy_msg.axes[0] = 1.0
-        elif key == "right":
-            self.joy_msg.axes[0] = -1.0
-        elif key == "q":
-            self.joy_msg.axes[3] = 1.0
-        elif key == "e":
-            self.joy_msg.axes[3] = -1.0
-        elif key == "space":
+        if key == "space":
             self.stop_movement()
             return
-        self.update_cmd_vel()
+        if key in ("w", "a", "s", "d", "q", "e"):
+            self.pressed_keys.add(key)
+            self._sync_axes()
 
     def on_key_release(self, event: tk.Event) -> None:
         key = event.keysym.lower()
-        if key in ("up", "down"):
-            self.joy_msg.axes[1] = 0.0
-        elif key in ("left", "right"):
-            self.joy_msg.axes[0] = 0.0
-        elif key in ("q", "e"):
-            self.joy_msg.axes[3] = 0.0
-        self.update_cmd_vel()
+        if key in self.pressed_keys:
+            self.pressed_keys.discard(key)
+            self._sync_axes()
+
+    def on_focus_out(self, event: tk.Event) -> None:
+        if event.widget is self.root and (self.pressed_keys or self.drag_vx != 0.0 or self.drag_vy != 0.0):
+            self.stop_movement()
 
     def stop_movement(self) -> None:
+        self.pressed_keys.clear()
+        self.drag_vx = 0.0
+        self.drag_vy = 0.0
+        self.btn_wz = 0.0
+        if self.joystick_canvas is not None and self.joystick_handle is not None:
+            hs = self.joystick_handle_size
+            self.joystick_canvas.coords(
+                self.joystick_handle,
+                self.joystick_center_x - hs,
+                self.joystick_center_y - hs,
+                self.joystick_center_x + hs,
+                self.joystick_center_y + hs,
+            )
         self.joy_msg.axes[0] = 0.0
         self.joy_msg.axes[1] = 0.0
         self.joy_msg.axes[3] = 0.0
@@ -305,6 +329,8 @@ class JoyInterface(Node):
         sys.exit(0)
 
     def on_closing(self) -> None:
+        if rclpy.ok():
+            self.cmd_vel_pub.publish(Twist())
         if self.root.winfo_exists():
             self.root.quit()
             self.root.destroy()
