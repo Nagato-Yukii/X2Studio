@@ -17,24 +17,10 @@
 #include <std_msgs/msg/float64_multi_array.hpp>
 
 #include "rl_controllers/HybridJointHandle.h"
+#include "rl_controllers/PolicyStateBase.h"
 #include "rl_controllers/Types.h"
 
 namespace legged {
-
-struct Proprioception {
-  vector_t jointPos;
-  vector_t jointVel;
-  vector3_t baseAngVel;
-  vector3_t baseEulerXyz;
-  vector3_t projectedGravity;
-  quaternion_t baseQuat{1.0, 0.0, 0.0, 0.0};
-};
-
-struct Command {
-  std::atomic<scalar_t> x{0.0};
-  std::atomic<scalar_t> y{0.0};
-  std::atomic<scalar_t> yaw{0.0};
-};
 
 /** Unified ROS 2 ros2_control FSM base for AgiBot X2 Ultra (31-DoF).
  *
@@ -45,12 +31,12 @@ struct Command {
  *    DEFAULT  -> safe light damping on all 31 joints
  *    LIE      -> smooth 2 s interpolation to default flat-foot posture
  *    STAND    -> PD hold at default flat-foot posture
- *    WALK     -> active RL policy (dispatched to WalkState)
+ *    POLICY   -> active registered RL policy (cold-start from STAND, hot-switch between policies)
  *    DAMPING  -> pure damping fallback (tilt protection / emergency stop)
  */
 class RLControllerBase : public controller_interface::ControllerInterface {
  public:
-  enum class Mode : uint8_t { DEFAULT, LIE, STAND, WALK, DAMPING };
+  enum class Mode : uint8_t { DEFAULT, LIE, STAND, POLICY, DAMPING };
   static constexpr int kNumRobotJoints = 31;
 
   RLControllerBase();
@@ -67,14 +53,23 @@ class RLControllerBase : public controller_interface::ControllerInterface {
   controller_interface::CallbackReturn on_shutdown(const rclcpp_lifecycle::State& previous_state) override;
 
  protected:
+  struct RegisteredPolicy {
+    std::string name;
+    std::string topic;
+    int joy_button{-1};
+    std::unique_ptr<PolicyStateBase> state;
+    std::atomic_bool latched{false};
+    rclcpp::Subscription<std_msgs::msg::Float32>::SharedPtr sub;
+  };
+
   virtual bool configurePolicies() { return true; }
-  virtual void onEnterWalk(bool /*hot_switch*/) {}
-  virtual void handleWalkMode() {}
+  bool registerPolicy(const std::string& topic, int joy_button, std::unique_ptr<PolicyStateBase> state);
 
   virtual void handleDefaultMode();
   virtual void handleDampingMode();
   virtual void handleLieMode();
   virtual void handleStandMode();
+  virtual void handlePolicyMode(const rclcpp::Time& time);
   virtual void starting();
   virtual void updateStateEstimation(const rclcpp::Time& time, const rclcpp::Duration& period);
 
@@ -82,6 +77,9 @@ class RLControllerBase : public controller_interface::ControllerInterface {
   void joyInfoCallback(const sensor_msgs::msg::Joy::SharedPtr msg);
   bool loadStandCfg();
   bool checkTiltProtection();
+  void processPendingModeRequests(const rclcpp::Time& time);
+  void captureInterpStartPos();
+  void clearPendingRequests();
 
   std::vector<std::string> joint_names_;
   std::vector<std::string> command_interface_types_;
@@ -90,7 +88,7 @@ class RLControllerBase : public controller_interface::ControllerInterface {
   std::vector<std::unique_ptr<HybridJointHandle>> hybridJointHandles_;
 
   Mode mode_{Mode::DEFAULT};
-  int64_t loopCount_{0};
+  int active_policy_idx_{-1};
   Command rawCommand_;
   Proprioception propri_;
   sensor_msgs::msg::Imu imuData_;
@@ -103,24 +101,31 @@ class RLControllerBase : public controller_interface::ControllerInterface {
   double interpPercent_{0.0};
   double interpStep_{0.001};  // 2.0 s at 500 Hz -> 1/1000 per cycle
 
-  // Latched FSM inputs
+  // Lock-free FSM request handoff from subscription callbacks to the 500 Hz RT update loop
   std::atomic_bool emergency_stop_{false};
-  std::atomic_bool start_control_{false};
   std::atomic_bool start_control_latched_{false};
   std::atomic_bool switch_mode_latched_{false};
-  std::atomic_bool walk_mode_latched_{false};
   std::atomic_bool position_control_latched_{false};
-  rclcpp::Time switchTime_{0, 0, RCL_ROS_TIME};
+  std::atomic_bool pending_start_ctrl_{false};
+  std::atomic_bool pending_switch_mode_{false};
+  std::atomic_bool pending_position_ctrl_{false};
+  std::atomic<int> pending_policy_idx_{-1};
 
-  // ROS 2 subscriptions & telemetry publishers
-  rclcpp::Subscription<geometry_msgs::msg::Twist>::SharedPtr cmdVelSub_;
-  rclcpp::Subscription<sensor_msgs::msg::Joy>::SharedPtr joyInfoSub_;
-  rclcpp::Subscription<std_msgs::msg::Float32>::SharedPtr emgStopSub_;
-  rclcpp::Subscription<std_msgs::msg::Float32>::SharedPtr startCtrlSub_;
-  rclcpp::Subscription<std_msgs::msg::Float32>::SharedPtr switchModeSub_;
-  rclcpp::Subscription<std_msgs::msg::Float32>::SharedPtr walkModeSub_;
-  rclcpp::Subscription<std_msgs::msg::Float32>::SharedPtr positionCtrlSub_;
+  bool start_control_{false};
+  rclcpp::Clock steadyClock_{RCL_STEADY_TIME};
+  rclcpp::Time switchTime_{0, 0, RCL_STEADY_TIME};
 
+  // Tilt / fall safety guard
+  bool tiltProtectionEnabled_{true};
+  double maxTiltDeg_{60.0};
+  double maxTiltCos_{0.5};
+  int tiltHoldCycles_{5};
+  double fallDampingKd_{3.0};
+  double defaultDampingKd_{0.5};
+  bool tiltProtectionArmed_{false};
+  int tiltExceedCount_{0};
+
+  // Telemetry publishers
   rclcpp::Publisher<std_msgs::msg::Float64MultiArray>::SharedPtr realJointPosPublisher_;
   rclcpp::Publisher<std_msgs::msg::Float64MultiArray>::SharedPtr realJointVelPublisher_;
   rclcpp::Publisher<std_msgs::msg::Float64MultiArray>::SharedPtr realJointTorquePublisher_;
@@ -132,15 +137,14 @@ class RLControllerBase : public controller_interface::ControllerInterface {
   rclcpp::Publisher<std_msgs::msg::Float64MultiArray>::SharedPtr realImuEulerXyzPublisher_;
   rclcpp::Publisher<std_msgs::msg::Empty>::SharedPtr simResetPublisher_;
 
-  // Tilt / fall safety guard
-  bool tiltProtectionEnabled_{true};
-  double maxTiltDeg_{60.0};
-  double maxTiltCos_{0.5};
-  int tiltHoldCycles_{5};
-  double fallDampingKd_{3.0};
-  double defaultDampingKd_{0.5};
-  bool tiltProtectionArmed_{false};
-  int tiltExceedCount_{0};
+  // Registered policies and subscriptions declared LAST so subscriptions tear down before state/atomics.
+  std::vector<std::unique_ptr<RegisteredPolicy>> policies_;
+  rclcpp::Subscription<geometry_msgs::msg::Twist>::SharedPtr cmdVelSub_;
+  rclcpp::Subscription<sensor_msgs::msg::Joy>::SharedPtr joyInfoSub_;
+  rclcpp::Subscription<std_msgs::msg::Float32>::SharedPtr emgStopSub_;
+  rclcpp::Subscription<std_msgs::msg::Float32>::SharedPtr startCtrlSub_;
+  rclcpp::Subscription<std_msgs::msg::Float32>::SharedPtr switchModeSub_;
+  rclcpp::Subscription<std_msgs::msg::Float32>::SharedPtr positionCtrlSub_;
 };
 
 }  // namespace legged

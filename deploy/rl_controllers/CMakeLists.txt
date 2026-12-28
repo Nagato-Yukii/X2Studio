@@ -72,8 +72,10 @@ add_library(
   rl_controllers
   SHARED
   src/RLControllerBase.cpp
+  src/PolicyStateBase.cpp
   src/X2Controller.cpp
   src/WalkState.cpp
+  src/DreamWaqState.cpp
   src/Utilities.cpp
 )
 

@@ -14,10 +14,10 @@ from rclpy.node import Node
 from sensor_msgs.msg import Joy
 from std_msgs.msg import Float32
 
-MAX_VX_FWD = 1.0
-MAX_VX_BACK = 0.8
-MAX_VY = 0.30
-MAX_WZ = 1.0
+POLICY_LIMITS = {
+    "Walk": (1.0, 0.8, 0.30, 1.0),          # (vx_fwd, vx_back, vy, wz)
+    "DreamWaQ": (0.8, 0.5, 0.35, 1.0),  # conservative deploy clamps from deploy_manifest.yaml
+}
 
 
 def clamp(value: float, lo: float, hi: float) -> float:
@@ -33,8 +33,10 @@ class JoyInterface(Node):
         self.start_control_pub = self.create_publisher(Float32, "start_control", 10)
         self.switch_mode_pub = self.create_publisher(Float32, "switch_mode", 10)
         self.walk_mode_pub = self.create_publisher(Float32, "walk_mode", 10)
+        self.dreamwaq_mode_pub = self.create_publisher(Float32, "dreamwaq_mode", 10)
         self.position_control_pub = self.create_publisher(Float32, "position_control", 10)
         self.emergency_stop_pub = self.create_publisher(Float32, "emergency_stop", 10)
+        self.active_policy = "Walk"
 
         self.joy_msg = Joy()
         self.joy_msg.header.frame_id = "x2studio_joy_interface"
@@ -58,8 +60,8 @@ class JoyInterface(Node):
     def setup_gui(self) -> None:
         self.root = tk.Tk()
         self.root.title("X2Studio Control Interface")
-        self.root.geometry("820x520")
-        self.root.minsize(780, 480)
+        self.root.geometry("860x560")
+        self.root.minsize(800, 520)
         self.root.configure(bg="#f4f6f8")
 
         self.root.grid_rowconfigure(1, weight=1)
@@ -128,7 +130,13 @@ class JoyInterface(Node):
         tk.Button(btn_row, text="Zero", command=lambda: self.set_strafe(0.0), bg="#64748b", fg="white", width=7).pack(side="left", padx=4)
         tk.Button(btn_row, text="Right (-vy)", command=lambda: self.set_strafe(-1.0), bg="#FF9800", fg="white", width=9).pack(side="left", padx=4)
 
-        self.cmd_label = tk.Label(frame, text="vx: +0.00  vy: +0.00  wz: +0.00", font=("Courier", 11), bg="#f4f6f8", fg="#0f172a")
+        self.cmd_label = tk.Label(
+            frame,
+            text="Scale[Walk] vx: +0.00  vy: +0.00  wz: +0.00",
+            font=("Courier", 11),
+            bg="#f4f6f8",
+            fg="#0f172a",
+        )
         self.cmd_label.pack(pady=12)
 
     def create_buttons(self, parent: tk.Frame) -> None:
@@ -140,8 +148,9 @@ class JoyInterface(Node):
         buttons = [
             ("Start / Stop Control\n(DEFAULT ↔ LIE)", 7, "#2e7d32"),
             ("Mode Switch\n(LIE ↔ STAND)", 0, "#ef6c00"),
-            ("Enter Walk Mode\n(STAND → WALK)", 2, "#1565c0"),
-            ("Position Control\n(WALK → STAND)", 3, "#6a1b9a"),
+            ("Enter Walk Mode\n(STAND / Hot-Switch)", 2, "#1565c0"),
+            ("Enter DreamWaQ\n(STAND / Hot-Switch)", 1, "#00838f"),
+            ("Position Control\n(POLICY → STAND)", 3, "#6a1b9a"),
         ]
 
         grid = tk.Frame(frame, bg="#f4f6f8")
@@ -161,7 +170,10 @@ class JoyInterface(Node):
                 bd=2,
                 command=lambda b=bid: self.pulse_button(b),
             )
-            btn.grid(row=idx // 2, column=idx % 2, padx=8, pady=8, sticky="ew")
+            if idx == len(buttons) - 1 and len(buttons) % 2 == 1:
+                btn.grid(row=idx // 2, column=0, columnspan=2, padx=8, pady=8, sticky="ew")
+            else:
+                btn.grid(row=idx // 2, column=idx % 2, padx=8, pady=8, sticky="ew")
 
         tk.Button(
             frame,
@@ -178,8 +190,15 @@ class JoyInterface(Node):
             7: ("/start_control", self.start_control_pub),
             0: ("/switch_mode", self.switch_mode_pub),
             2: ("/walk_mode", self.walk_mode_pub),
+            1: ("/dreamwaq_mode", self.dreamwaq_mode_pub),
             3: ("/position_control", self.position_control_pub),
         }
+        if button_id == 2:
+            self.active_policy = "Walk"
+            self.update_cmd_vel()
+        elif button_id == 1:
+            self.active_policy = "DreamWaQ"
+            self.update_cmd_vel()
         topic, pub = pub_map[button_id]
         pub.publish(Float32(data=1.0))
         pub.publish(Float32(data=0.0))
@@ -262,15 +281,16 @@ class JoyInterface(Node):
         self.update_cmd_vel()
 
     def update_cmd_vel(self) -> None:
+        max_vx_fwd, max_vx_back, max_vy, max_wz = POLICY_LIMITS[self.active_policy]
         ax_vx = self.joy_msg.axes[1]
-        vx = ax_vx * MAX_VX_FWD if ax_vx >= 0.0 else ax_vx * MAX_VX_BACK
-        vy = clamp(self.joy_msg.axes[3] * MAX_VY, -MAX_VY, MAX_VY)
-        wz = clamp(self.joy_msg.axes[0] * MAX_WZ, -MAX_WZ, MAX_WZ)
+        vx = ax_vx * max_vx_fwd if ax_vx >= 0.0 else ax_vx * max_vx_back
+        vy = clamp(self.joy_msg.axes[3] * max_vy, -max_vy, max_vy)
+        wz = clamp(self.joy_msg.axes[0] * max_wz, -max_wz, max_wz)
         self.cmd_vel_msg.linear.x = vx
         self.cmd_vel_msg.linear.y = vy
         self.cmd_vel_msg.angular.z = wz
         self.cmd_vel_pub.publish(self.cmd_vel_msg)
-        self.cmd_label.config(text=f"vx: {vx:+.2f}  vy: {vy:+.2f}  wz: {wz:+.2f}")
+        self.cmd_label.config(text=f"Scale[{self.active_policy}] vx: {vx:+.2f}  vy: {vy:+.2f}  wz: {wz:+.2f}")
 
     def publish_current_cmd_vel(self) -> None:
         if any(abs(self.joy_msg.axes[i]) > 1e-6 for i in (0, 1, 3)):

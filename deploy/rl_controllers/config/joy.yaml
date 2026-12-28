@@ -60,6 +60,16 @@ joy_teleop:
           button: 2
           scale: 1.0
 
+    dreamwaq_mode:
+      type: topic
+      interface_type: std_msgs/msg/Float32
+      topic_name: dreamwaq_mode
+      deadman_buttons: [5, 0]
+      axis_mappings:
+        data:
+          button: 0
+          scale: 1.0
+
     position_control:
       type: topic
       interface_type: std_msgs/msg/Float32

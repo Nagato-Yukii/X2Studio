@@ -6,7 +6,7 @@ Minimal `ros2_control` test deployment stack for **AgiBot X2 Ultra (31-DoF)**. B
 joy_interface.py (/cmd_vel, FSM)
         │
         ▼
-rl_controllers (legged/X2Controller: 5-state FSM + WalkState @ 50 Hz ONNX)
+rl_controllers (legged/X2Controller: 5-state FSM + registered 50 Hz ONNX policies: Walk, DreamWaQ)
         │
         ▼
 legged_system (31-DoF ros2_control hardware interface @ 500 Hz, AimRT ROS 2)
@@ -45,12 +45,13 @@ Always launch via `start_sim.sh` / `start_real.sh` (they set `AIMRT_CFG_PATH` an
 ```bash
 # Terminal 1: launch your external AimRT MuJoCo simulator for X2 Ultra
 
-# Terminal 2: launch X2Studio controller (loads models/walk/policy.onnx by default)
+# Terminal 2: launch X2Studio controller (loads models/walk/policy.onnx & models/dreamwaq/policy.onnx by default)
 export AIMDK_INSTALL_DIR=/path/to/aimdk_v1.1.0/install   # optional if at ../aimdk_v1.1.0/install
 ./deploy/scripts/start_sim.sh
 
-# Optional: test an alternate checkpoint without copying files
-./deploy/scripts/start_sim.sh policy_path:=/path/to/custom_policy.onnx
+# Optional: test alternate checkpoints without copying files
+./deploy/scripts/start_sim.sh policy_path:=/path/to/custom_walk.onnx
+./deploy/scripts/start_sim.sh dreamwaq_policy_path:=/path/to/custom_dreamwaq.onnx
 
 # Terminal 3: launch GUI teleop (or publish /cmd_vel directly)
 export AIMDK_INSTALL_DIR=/path/to/aimdk_v1.1.0/install   # optional if at ../aimdk_v1.1.0/install
@@ -58,13 +59,16 @@ source ./deploy/env.sh
 python3 ./deploy/scripts/joy_interface.py
 ```
 
-FSM sequence: **`Start / Stop Control`** (`DEFAULT -> LIE`) -> **`Mode Switch`** (`LIE -> STAND`) -> **`Enter Walk Mode`** (`STAND -> WALK`) -> **`Position Control`** (`WALK -> STAND`).
+FSM sequence: **`Start / Stop Control`** (`DEFAULT -> LIE`) -> **`Mode Switch`** (`LIE -> STAND`) -> **`Enter Walk Mode`** (`/walk_mode`) or **`Enter DreamWaQ`** (`/dreamwaq_mode`, supports hot-switching with `Walk`) -> **`Position Control`** (`POLICY -> STAND`).
 
-Supported deploy command clamps (`x2_walk.yaml` / `joy_interface.py`): `vx ∈ [-0.8, 1.0] m/s`, `vy ∈ [-0.30, 0.30] m/s`, `wz ∈ [-1.0, 1.0] rad/s`, with zero-command deadzone `0.05` (commands below `0.05` snap to `[0, 0, 0]` for quiet standing and hand-guided compliance).
+Registered policies & deploy command clamps (`x2_walk.yaml` / `joy_interface.py`, zero-command deadzone `0.05`):
+- **`Walk`** (`models/walk/policy.onnx`, `390 = 78 × 5` `term_major`, `/walk_mode`, gamepad `X`): `vx ∈ [-0.8, 1.0] m/s`, `vy ∈ [-0.30, 0.30] m/s`, `wz ∈ [-1.0, 1.0] rad/s`.
+- **`DreamWaQ`** (`models/dreamwaq/policy.onnx`, `410 = 82 × 5` `step_major` + `0.8 s` gait clock + `[-100, 100]` clip, `/dreamwaq_mode`, gamepad `RB + A`): conservative deploy limits `vx ∈ [-0.5, 0.8] m/s`, `vy ∈ [-0.35, 0.35] m/s`, `wz ∈ [-1.0, 1.0] rad/s` (training sampled up to `vx ∈ [-0.6, 1.0]`, `vy ∈ [-0.50, 0.50]`, `wz ∈ [-1.57, 1.57]`).
+- Physical USB gamepad (`joy.yaml`, enabled with `use_joy_teleop:=true`) scales stick inputs to `vx ±0.8`, `vy ±0.30`, `wz ±1.0` (`LB` deadman); active controller policy clamps still enforce per-policy bounds (e.g., `vx >= -0.5` in `DreamWaQ`).
 
 Hardware notes:
 - **Pelvis IMU**: `legged_system` subscribes to `/aima/hal/imu/torso/state`, which on X2 Ultra is physically mounted on the pelvis (`frame_id: base_link`, below the waist joints; distinct from `/aima/hal/imu/chest/state`), matching training root observations.
-- **Effort limiting**: `WalkState` outputs joint position targets plus `Kp`/`Kd` setpoints; final actuator torque clamping is enforced by the lower-level robot firmware or MuJoCo simulator.
+- **Effort limiting**: RL policies output joint position targets plus `Kp`/`Kd` setpoints (`Kp = 0.0, Kd = 1.5` pure damping on the 8 wrist/head passive joints); final actuator torque clamping is enforced by the lower-level robot firmware or MuJoCo simulator.
 
 ## Real Robot Testing (Off-board, Tethered Safety Harness Required)
 

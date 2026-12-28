@@ -40,17 +40,29 @@ def launch_setup(context, *args, **kwargs):
     ctrl_params = controllers_cfg.setdefault("rl_controllers", {}).setdefault("ros__parameters", {})
     stand_cfg = ctrl_params.setdefault("StandCfg", {})
     walk_cfg = ctrl_params.setdefault("WalkCfg", {})
+    dreamwaq_cfg = ctrl_params.setdefault("DreamWaQCfg", {})
 
     update_rate = int(LaunchConfiguration("controller_update_rate").perform(context))
     decimation = int(LaunchConfiguration("policy_decimation").perform(context))
+    if update_rate <= 0 or decimation <= 0:
+        raise ValueError(f"controller_update_rate ({update_rate}) and policy_decimation ({decimation}) must be > 0.")
     cm_params["update_rate"] = update_rate
     stand_cfg["update_rate"] = update_rate
     walk_cfg["decimation"] = decimation
+    dreamwaq_cfg["decimation"] = decimation
+    dreamwaq_cfg["control_dt_s"] = float(decimation) / float(update_rate)
 
     policy_path = LaunchConfiguration("policy_path").perform(context)
-    if not policy_path:
+    if not policy_path and not walk_cfg.get("policy_file"):
         policy_path = str((repo_root / "models" / "walk" / "policy.onnx").resolve())
-    walk_cfg["policy_file"] = policy_path
+    if policy_path:
+        walk_cfg["policy_file"] = policy_path
+
+    dreamwaq_policy_path = LaunchConfiguration("dreamwaq_policy_path").perform(context)
+    if not dreamwaq_policy_path and not dreamwaq_cfg.get("policy_file"):
+        dreamwaq_policy_path = str((repo_root / "models" / "dreamwaq" / "policy.onnx").resolve())
+    if dreamwaq_policy_path:
+        dreamwaq_cfg["policy_file"] = dreamwaq_policy_path
 
     runtime_cfg = tempfile.NamedTemporaryFile(
         mode="w", delete=False, suffix=".yaml", prefix="x2studio_rl_ctrl_", dir="/tmp"
@@ -129,7 +141,12 @@ def generate_launch_description():
             DeclareLaunchArgument(
                 "policy_path",
                 default_value="",
-                description="Override ONNX policy path (defaults to <X2Studio>/models/walk/policy.onnx).",
+                description="Override Walk ONNX policy path (defaults to <X2Studio>/models/walk/policy.onnx).",
+            ),
+            DeclareLaunchArgument(
+                "dreamwaq_policy_path",
+                default_value="",
+                description="Override DreamWaQ ONNX policy path (defaults to <X2Studio>/models/dreamwaq/policy.onnx).",
             ),
             DeclareLaunchArgument(
                 "urdf_path",

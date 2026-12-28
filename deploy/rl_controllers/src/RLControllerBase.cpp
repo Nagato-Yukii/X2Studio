@@ -12,6 +12,7 @@ namespace legged {
 namespace {
 
 constexpr int64_t kModeSwitchDebounceNs = 500000000LL;  // 0.5 s
+constexpr size_t kModeSubQosDepth = 10;
 
 std::vector<double> defaultStandPos31() {
   return {
@@ -75,6 +76,47 @@ bool RLControllerBase::loadStandCfg() {
   return true;
 }
 
+bool RLControllerBase::registerPolicy(const std::string& topic,
+                                      int joy_button,
+                                      std::unique_ptr<PolicyStateBase> state) {
+  if (!state) {
+    return false;
+  }
+  const std::string name = state->policyName();
+  if (!state->configure(get_node())) {
+    RCLCPP_ERROR_STREAM(get_node()->get_logger(), "[RLControllerBase] Failed to configure policy [" << name << "].");
+    return false;
+  }
+
+  auto entry = std::make_unique<RegisteredPolicy>();
+  entry->name = name;
+  entry->topic = topic;
+  entry->joy_button = joy_button;
+  entry->state = std::move(state);
+
+  const int policy_idx = static_cast<int>(policies_.size());
+  RegisteredPolicy* raw_entry = entry.get();
+  entry->sub = get_node()->create_subscription<std_msgs::msg::Float32>(
+      topic, kModeSubQosDepth, [this, raw_entry, policy_idx](const std_msgs::msg::Float32::SharedPtr msg) {
+        if (msg && msg->data <= 0.0F) {
+          raw_entry->latched.store(false);
+          return;
+        }
+        if (raw_entry->latched.exchange(true)) {
+          return;
+        }
+        pending_policy_idx_.store(policy_idx);
+      });
+
+  policies_.push_back(std::move(entry));
+  RCLCPP_INFO_STREAM(get_node()->get_logger(),
+                     "[RLControllerBase] Registered policy [" << name << "] on topic " << topic
+                                                              << " (joy_button=" << joy_button << ", enabled="
+                                                              << (policies_.back()->state->enabled() ? "true" : "false")
+                                                              << ")");
+  return true;
+}
+
 controller_interface::CallbackReturn RLControllerBase::on_init() {
   joint_names_ = auto_declare<std::vector<std::string>>("joints", joint_names_);
   command_interface_types_ = auto_declare<std::vector<std::string>>("command_interfaces", command_interface_types_);
@@ -98,11 +140,13 @@ controller_interface::CallbackReturn RLControllerBase::on_init() {
                         "[RLControllerBase] Expected " << kNumRobotJoints << " joints, got " << joint_names_.size());
     return CallbackReturn::FAILURE;
   }
+  policies_.clear();
   if (!loadStandCfg() || !configurePolicies()) {
+    policies_.clear();
     return CallbackReturn::FAILURE;
   }
 
-  switchTime_ = rclcpp::Clock(RCL_ROS_TIME).now();
+  switchTime_ = steadyClock_.now();
   interpStartPos_.assign(joint_names_.size(), 0.0);
 
   // Telemetry publishers
@@ -124,137 +168,54 @@ controller_interface::CallbackReturn RLControllerBase::on_init() {
       "/joy", 1, std::bind(&RLControllerBase::joyInfoCallback, this, std::placeholders::_1));
 
   emgStopSub_ = get_node()->create_subscription<std_msgs::msg::Float32>(
-      "/emergency_stop", 1, [this](const std_msgs::msg::Float32::SharedPtr msg) {
+      "/emergency_stop", kModeSubQosDepth, [this](const std_msgs::msg::Float32::SharedPtr msg) {
         if (!msg || msg->data > 0.0F) {
-          emergency_stop_ = true;
+          emergency_stop_.store(true);
           RCLCPP_WARN_STREAM(get_node()->get_logger(), "Emergency Stop triggered -> DAMPING");
         }
       });
 
   // DEFAULT/DAMPING -> LIE (smooth ramp), ANY active mode -> DEFAULT
   startCtrlSub_ = get_node()->create_subscription<std_msgs::msg::Float32>(
-      "/start_control", 1, [this](const std_msgs::msg::Float32::SharedPtr msg) {
+      "/start_control", kModeSubQosDepth, [this](const std_msgs::msg::Float32::SharedPtr msg) {
         if (msg && msg->data <= 0.0F) {
-          start_control_latched_ = false;
+          start_control_latched_.store(false);
           return;
         }
         if (start_control_latched_.exchange(true)) {
           return;
         }
-        const auto now = rclcpp::Clock(RCL_ROS_TIME).now();
-        if (now - switchTime_ <= rclcpp::Duration(0, kModeSwitchDebounceNs)) {
-          return;
-        }
-        if (!start_control_) {
-          start_control_ = true;
-          interpPercent_ = 0.0;
-          for (size_t i = 0; i < hybridJointHandles_.size(); ++i) {
-            interpStartPos_[i] = hybridJointHandles_[i]->getPosCurr();
-          }
-          mode_ = Mode::LIE;
-          RCLCPP_INFO_STREAM(get_node()->get_logger(), "Start Control -> LIE");
-        } else {
-          start_control_ = false;
-          mode_ = Mode::DEFAULT;
-          RCLCPP_INFO_STREAM(get_node()->get_logger(), "Stop Control -> DEFAULT");
-        }
-        switchTime_ = now;
+        pending_start_ctrl_.store(true);
       });
 
   // LIE <-> STAND
   switchModeSub_ = get_node()->create_subscription<std_msgs::msg::Float32>(
-      "/switch_mode", 1, [this](const std_msgs::msg::Float32::SharedPtr msg) {
+      "/switch_mode", kModeSubQosDepth, [this](const std_msgs::msg::Float32::SharedPtr msg) {
         if (msg && msg->data <= 0.0F) {
-          switch_mode_latched_ = false;
+          switch_mode_latched_.store(false);
           return;
         }
         if (switch_mode_latched_.exchange(true)) {
           return;
         }
-        const auto now = rclcpp::Clock(RCL_ROS_TIME).now();
-        if (now - switchTime_ <= rclcpp::Duration(0, kModeSwitchDebounceNs) || !start_control_) {
-          return;
-        }
-        if (mode_ == Mode::STAND) {
-          interpPercent_ = 0.0;
-          for (size_t i = 0; i < hybridJointHandles_.size(); ++i) {
-            interpStartPos_[i] = hybridJointHandles_[i]->getPosCurr();
-          }
-          mode_ = Mode::LIE;
-          RCLCPP_INFO_STREAM(get_node()->get_logger(), "STAND -> LIE");
-        } else if (mode_ == Mode::LIE) {
-          interpPercent_ = 0.0;
-          for (size_t i = 0; i < hybridJointHandles_.size(); ++i) {
-            interpStartPos_[i] = hybridJointHandles_[i]->getPosCurr();
-          }
-          tiltProtectionArmed_ = false;
-          tiltExceedCount_ = 0;
-          mode_ = Mode::STAND;
-          RCLCPP_INFO_STREAM(get_node()->get_logger(), "LIE -> STAND");
-        }
-        switchTime_ = now;
+        pending_switch_mode_.store(true);
       });
 
-  // STAND -> WALK
-  walkModeSub_ = get_node()->create_subscription<std_msgs::msg::Float32>(
-      "/walk_mode", 1, [this](const std_msgs::msg::Float32::SharedPtr msg) {
-        if (msg && msg->data <= 0.0F) {
-          walk_mode_latched_ = false;
-          return;
-        }
-        if (walk_mode_latched_.exchange(true)) {
-          return;
-        }
-        const auto now = rclcpp::Clock(RCL_ROS_TIME).now();
-        if (now - switchTime_ <= rclcpp::Duration(0, kModeSwitchDebounceNs)) {
-          return;
-        }
-        if (mode_ == Mode::STAND) {
-          simResetPublisher_->publish(std_msgs::msg::Empty{});
-          loopCount_ = 0;
-          tiltProtectionArmed_ = false;
-          tiltExceedCount_ = 0;
-          onEnterWalk(false);
-          mode_ = Mode::WALK;
-          RCLCPP_INFO_STREAM(get_node()->get_logger(), "STAND -> WALK (published /aima/sim/reset)");
-        }
-        switchTime_ = now;
-      });
-
-  // WALK -> STAND (safe policy exit) or DEFAULT -> LIE
+  // POLICY -> STAND (safe policy exit) or DEFAULT -> LIE
   positionCtrlSub_ = get_node()->create_subscription<std_msgs::msg::Float32>(
-      "/position_control", 1, [this](const std_msgs::msg::Float32::SharedPtr msg) {
+      "/position_control", kModeSubQosDepth, [this](const std_msgs::msg::Float32::SharedPtr msg) {
         if (msg && msg->data <= 0.0F) {
-          position_control_latched_ = false;
+          position_control_latched_.store(false);
           return;
         }
         if (position_control_latched_.exchange(true)) {
           return;
         }
-        const auto now = rclcpp::Clock(RCL_ROS_TIME).now();
-        if (now - switchTime_ <= rclcpp::Duration(0, kModeSwitchDebounceNs)) {
-          return;
-        }
-        if (mode_ == Mode::WALK) {
-          interpPercent_ = 0.0;
-          for (size_t i = 0; i < hybridJointHandles_.size(); ++i) {
-            interpStartPos_[i] = hybridJointHandles_[i]->getPosCurr();
-          }
-          mode_ = Mode::STAND;
-          RCLCPP_INFO_STREAM(get_node()->get_logger(), "WALK -> STAND");
-        } else if (mode_ == Mode::DEFAULT) {
-          start_control_ = true;
-          interpPercent_ = 0.0;
-          for (size_t i = 0; i < hybridJointHandles_.size(); ++i) {
-            interpStartPos_[i] = hybridJointHandles_[i]->getPosCurr();
-          }
-          mode_ = Mode::LIE;
-          RCLCPP_INFO_STREAM(get_node()->get_logger(), "DEFAULT -> LIE");
-        }
-        switchTime_ = now;
+        pending_position_ctrl_.store(true);
       });
 
-  RCLCPP_INFO_STREAM(get_node()->get_logger(), "[RLControllerBase] Initialized cleanly.");
+  RCLCPP_INFO_STREAM(get_node()->get_logger(),
+                     "[RLControllerBase] Initialized cleanly with " << policies_.size() << " registered policies.");
   return CallbackReturn::SUCCESS;
 }
 
@@ -323,17 +284,139 @@ controller_interface::CallbackReturn RLControllerBase::on_activate(const rclcpp_
   return CallbackReturn::SUCCESS;
 }
 
-void RLControllerBase::starting() {
-  updateStateEstimation(get_node()->now(), rclcpp::Duration::from_seconds(0.002));
+void RLControllerBase::captureInterpStartPos() {
+  interpPercent_ = 0.0;
   for (size_t i = 0; i < hybridJointHandles_.size(); ++i) {
     interpStartPos_[i] = hybridJointHandles_[i]->getPosCurr();
   }
-  interpPercent_ = 0.0;
+}
+
+void RLControllerBase::clearPendingRequests() {
+  pending_start_ctrl_.store(false);
+  pending_switch_mode_.store(false);
+  pending_position_ctrl_.store(false);
+  pending_policy_idx_.store(-1);
+}
+
+void RLControllerBase::starting() {
+  updateStateEstimation(get_node()->now(), rclcpp::Duration::from_seconds(0.002));
+  captureInterpStartPos();
+  clearPendingRequests();
+  emergency_stop_.store(false);
   mode_ = Mode::DEFAULT;
+  active_policy_idx_ = -1;
   start_control_ = false;
-  loopCount_ = 0;
+  switchTime_ = steadyClock_.now();
   tiltProtectionArmed_ = false;
   tiltExceedCount_ = 0;
+}
+
+void RLControllerBase::processPendingModeRequests(const rclcpp::Time& time) {
+  const bool req_start = pending_start_ctrl_.exchange(false);
+  const bool req_pos = pending_position_ctrl_.exchange(false);
+  const bool req_switch = pending_switch_mode_.exchange(false);
+  const int req_policy = pending_policy_idx_.exchange(-1);
+
+  if (!req_start && !req_pos && !req_switch && req_policy < 0) {
+    return;
+  }
+
+  const auto now = steadyClock_.now();
+  if (now - switchTime_ <= rclcpp::Duration(0, kModeSwitchDebounceNs)) {
+    return;
+  }
+
+  if (req_start) {
+    if (!start_control_) {
+      start_control_ = true;
+      active_policy_idx_ = -1;
+      captureInterpStartPos();
+      mode_ = Mode::LIE;
+      RCLCPP_INFO_STREAM(get_node()->get_logger(), "Start Control -> LIE");
+    } else {
+      start_control_ = false;
+      active_policy_idx_ = -1;
+      mode_ = Mode::DEFAULT;
+      RCLCPP_INFO_STREAM(get_node()->get_logger(), "Stop Control -> DEFAULT");
+    }
+    switchTime_ = now;
+    return;
+  }
+
+  if (req_pos) {
+    if (mode_ == Mode::POLICY) {
+      captureInterpStartPos();
+      active_policy_idx_ = -1;
+      mode_ = Mode::STAND;
+      RCLCPP_INFO_STREAM(get_node()->get_logger(), "POLICY -> STAND");
+      switchTime_ = now;
+      return;
+    }
+    if (mode_ == Mode::DEFAULT) {
+      start_control_ = true;
+      active_policy_idx_ = -1;
+      captureInterpStartPos();
+      mode_ = Mode::LIE;
+      RCLCPP_INFO_STREAM(get_node()->get_logger(), "DEFAULT -> LIE");
+      switchTime_ = now;
+      return;
+    }
+  }
+
+  if (req_switch && start_control_) {
+    if (mode_ == Mode::STAND) {
+      captureInterpStartPos();
+      mode_ = Mode::LIE;
+      RCLCPP_INFO_STREAM(get_node()->get_logger(), "STAND -> LIE");
+      switchTime_ = now;
+      return;
+    }
+    if (mode_ == Mode::LIE) {
+      captureInterpStartPos();
+      tiltProtectionArmed_ = false;
+      tiltExceedCount_ = 0;
+      mode_ = Mode::STAND;
+      RCLCPP_INFO_STREAM(get_node()->get_logger(), "LIE -> STAND");
+      switchTime_ = now;
+      return;
+    }
+  }
+
+  if (req_policy >= 0 && req_policy < static_cast<int>(policies_.size())) {
+    if (mode_ != Mode::STAND && mode_ != Mode::POLICY) {
+      return;
+    }
+    auto& target = *policies_[static_cast<std::size_t>(req_policy)];
+    if (!target.state || !target.state->enabled()) {
+      RCLCPP_ERROR_STREAM(get_node()->get_logger(),
+                          "[RLControllerBase] Policy [" << target.name << "] is disabled or unavailable.");
+      return;
+    }
+    if (mode_ == Mode::STAND) {
+      simResetPublisher_->publish(std_msgs::msg::Empty{});
+      tiltProtectionArmed_ = false;
+      tiltExceedCount_ = 0;
+      active_policy_idx_ = req_policy;
+      target.state->onEnter(time, /*hot_switch=*/false);
+      mode_ = Mode::POLICY;
+      switchTime_ = now;
+      RCLCPP_INFO_STREAM(get_node()->get_logger(), "STAND -> " << target.name << " (published /aima/sim/reset)");
+    } else if (active_policy_idx_ != req_policy) {
+      const bool prev_valid =
+          (active_policy_idx_ >= 0 && active_policy_idx_ < static_cast<int>(policies_.size()) &&
+           policies_[static_cast<std::size_t>(active_policy_idx_)]->state != nullptr);
+      const std::string prev_name =
+          prev_valid ? policies_[static_cast<std::size_t>(active_policy_idx_)]->name : "UNKNOWN";
+      // Preserve cold-start upright/posture guard if the outgoing policy has not completed cold start yet.
+      const bool hot_switch =
+          prev_valid && !policies_[static_cast<std::size_t>(active_policy_idx_)]->state->isColdStartPending();
+      active_policy_idx_ = req_policy;
+      target.state->onEnter(time, hot_switch);
+      switchTime_ = now;
+      RCLCPP_INFO_STREAM(get_node()->get_logger(),
+                         (hot_switch ? "Hot-switch " : "Cold-switch ") << prev_name << " -> " << target.name);
+    }
+  }
 }
 
 controller_interface::return_type RLControllerBase::update(const rclcpp::Time& time, const rclcpp::Duration& period) {
@@ -351,11 +434,22 @@ controller_interface::return_type RLControllerBase::update(const rclcpp::Time& t
 
   updateStateEstimation(time, period);
 
-  if (checkTiltProtection()) {
+  if (emergency_stop_.exchange(false)) {
+    clearPendingRequests();
     start_control_ = false;
+    active_policy_idx_ = -1;
     tiltProtectionArmed_ = false;
     tiltExceedCount_ = 0;
     mode_ = Mode::DAMPING;
+  } else if (checkTiltProtection()) {
+    clearPendingRequests();
+    start_control_ = false;
+    active_policy_idx_ = -1;
+    tiltProtectionArmed_ = false;
+    tiltExceedCount_ = 0;
+    mode_ = Mode::DAMPING;
+  } else {
+    processPendingModeRequests(time);
   }
 
   switch (mode_) {
@@ -371,21 +465,11 @@ controller_interface::return_type RLControllerBase::update(const rclcpp::Time& t
     case Mode::STAND:
       handleStandMode();
       break;
-    case Mode::WALK:
-      handleWalkMode();
+    case Mode::POLICY:
+      handlePolicyMode(time);
       break;
   }
 
-  if (emergency_stop_) {
-    emergency_stop_ = false;
-    start_control_ = false;
-    tiltProtectionArmed_ = false;
-    tiltExceedCount_ = 0;
-    mode_ = Mode::DAMPING;
-    handleDampingMode();
-  }
-
-  ++loopCount_;
   return controller_interface::return_type::OK;
 }
 
@@ -419,11 +503,33 @@ void RLControllerBase::handleStandMode() {
   }
 }
 
+void RLControllerBase::handlePolicyMode(const rclcpp::Time& time) {
+  if (active_policy_idx_ < 0 || active_policy_idx_ >= static_cast<int>(policies_.size())) {
+    RCLCPP_ERROR_STREAM(get_node()->get_logger(), "[RLControllerBase] Invalid active policy; returning to STAND.");
+    captureInterpStartPos();
+    active_policy_idx_ = -1;
+    mode_ = Mode::STAND;
+    handleStandMode();
+    return;
+  }
+  auto& active = *policies_[static_cast<std::size_t>(active_policy_idx_)];
+  if (!active.state || !active.state->enabled()) {
+    RCLCPP_ERROR_STREAM(get_node()->get_logger(),
+                        "[RLControllerBase] Policy [" << active.name << "] unavailable; returning to STAND.");
+    captureInterpStartPos();
+    active_policy_idx_ = -1;
+    mode_ = Mode::STAND;
+    handleStandMode();
+    return;
+  }
+  active.state->step(time, propri_, rawCommand_, hybridJointHandles_);
+}
+
 bool RLControllerBase::checkTiltProtection() {
   if (!tiltProtectionEnabled_) {
     return false;
   }
-  const bool active = (mode_ == Mode::STAND || mode_ == Mode::WALK);
+  const bool active = (mode_ == Mode::STAND || mode_ == Mode::POLICY);
   if (!active) {
     tiltProtectionArmed_ = false;
     tiltExceedCount_ = 0;
@@ -515,10 +621,16 @@ void RLControllerBase::cmdVelCallback(const geometry_msgs::msg::Twist::SharedPtr
 }
 
 void RLControllerBase::joyInfoCallback(const sensor_msgs::msg::Joy::SharedPtr msg) {
-  if (msg->buttons.size() > 7 && msg->buttons[7] == 0) start_control_latched_ = false;
-  if (msg->buttons.size() > 0 && msg->buttons[0] == 0) switch_mode_latched_ = false;
-  if (msg->buttons.size() > 2 && msg->buttons[2] == 0) walk_mode_latched_ = false;
-  if (msg->buttons.size() > 3 && msg->buttons[3] == 0) position_control_latched_ = false;
+  if (msg->buttons.size() > 7 && msg->buttons[7] == 0) start_control_latched_.store(false);
+  if (msg->buttons.size() > 0 && msg->buttons[0] == 0) switch_mode_latched_.store(false);
+  if (msg->buttons.size() > 3 && msg->buttons[3] == 0) position_control_latched_.store(false);
+  for (const auto& entry : policies_) {
+    if (entry->joy_button >= 0 &&
+        msg->buttons.size() > static_cast<std::size_t>(entry->joy_button) &&
+        msg->buttons[static_cast<std::size_t>(entry->joy_button)] == 0) {
+      entry->latched.store(false);
+    }
+  }
 }
 
 controller_interface::CallbackReturn RLControllerBase::on_deactivate(const rclcpp_lifecycle::State&) {

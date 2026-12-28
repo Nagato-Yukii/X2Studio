@@ -1,27 +1,22 @@
 #include "rl_controllers/X2Controller.h"
 
+#include <memory>
+
 #include <pluginlib/class_list_macros.hpp>
+
+#include "rl_controllers/DreamWaqState.h"
+#include "rl_controllers/WalkState.h"
 
 namespace legged {
 
 bool X2Controller::configurePolicies() {
-  walk_state_ = std::make_unique<WalkState>();
-  return walk_state_->configure(get_node());
-}
-
-void X2Controller::onEnterWalk(bool hot_switch) {
-  if (walk_state_) {
-    walk_state_->onEnter(get_node()->now(), hot_switch);
+  if (!registerPolicy("/walk_mode", /*joy_button=*/2, std::make_unique<WalkState>())) {
+    return false;
   }
-}
-
-void X2Controller::handleWalkMode() {
-  if (!walk_state_ || !walk_state_->enabled()) {
-    RCLCPP_ERROR_STREAM(get_node()->get_logger(), "[X2Controller] WalkState unavailable; returning to STAND.");
-    mode_ = Mode::STAND;
-    return;
+  if (!registerPolicy("/dreamwaq_mode", /*joy_button=*/0, std::make_unique<DreamWaqState>())) {
+    return false;
   }
-  walk_state_->step(get_node()->now(), propri_, rawCommand_, hybridJointHandles_);
+  return true;
 }
 
 }  // namespace legged
