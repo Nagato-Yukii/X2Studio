@@ -163,12 +163,12 @@ class JoyInterface(Node):
         tk.Label(frame, text="FSM Controls", font=("Arial", 13, "bold"), bg="#f4f6f8", fg="#1e293b").pack(pady=(0, 10))
 
         buttons = [
-            ("Start / Stop Control\n(DEFAULT ↔ LIE)", 7, "#2e7d32"),
-            ("Mode Switch\n(LIE ↔ STAND)", 0, "#ef6c00"),
-            ("Enter Walk Mode\n(STAND / Hot-Switch)", 2, "#1565c0"),
-            ("Enter DreamWaQ\n(STAND / Hot-Switch)", 1, "#00838f"),
-            ("Enter DUET Mode\n(STAND / Hot-Switch)", 10, "#0277bd"),
-            ("Position Control\n(POLICY → STAND)", 3, "#6a1b9a"),
+            ("[1] Start / Stop Control\n(DEFAULT ↔ LIE)", 7, "#2e7d32"),
+            ("[2] Mode Switch\n(LIE ↔ STAND)", 0, "#ef6c00"),
+            ("[3] Enter Walk Mode\n(STAND / Hot-Switch)", 2, "#1565c0"),
+            ("[4] Enter DreamWaQ\n(STAND / Hot-Switch)", 1, "#00838f"),
+            ("[5] Enter DUET Mode\n(STAND / Hot-Switch)", 10, "#0277bd"),
+            ("[6] Position Control\n(POLICY → STAND)", 3, "#6a1b9a"),
         ]
 
         grid = tk.Frame(frame, bg="#f4f6f8")
@@ -207,7 +207,7 @@ class JoyInterface(Node):
         self.duet_height_var = tk.DoubleVar(value=0.65)
         tk.Label(
             duet_frame,
-            text="Body Height (Stand 0.42–0.65 m | Walk 0.50–0.60 m):",
+            text="Body Height [R/F] (Stand 0.42–0.65 m | Walk 0.50–0.60 m):",
             bg="#f4f6f8",
             fg="#475569",
             font=("Arial", 9),
@@ -226,7 +226,7 @@ class JoyInterface(Node):
 
         self.arm_extend_btn = tk.Button(
             duet_frame,
-            text="Extend Arms Flat (把手伸平): OFF",
+            text="[T] Extend Arms Flat (把手伸平): OFF",
             bg="#455a64",
             fg="white",
             font=("Arial", 10, "bold"),
@@ -236,7 +236,7 @@ class JoyInterface(Node):
 
         tk.Button(
             frame,
-            text="EMERGENCY STOP (DAMPING)",
+            text="[Esc] EMERGENCY STOP (DAMPING)",
             bg="#c62828",
             fg="white",
             font=("Arial", 11, "bold"),
@@ -248,13 +248,18 @@ class JoyInterface(Node):
         h = clamp(float(value), 0.42, 0.65)
         self.duet_height_pub.publish(Float32(data=h))
 
+    def nudge_duet_height(self, delta: float) -> None:
+        h = round(clamp(self.duet_height_var.get() + delta, 0.42, 0.65), 2)
+        self.duet_height_var.set(h)
+        self.duet_height_pub.publish(Float32(data=h))
+
     def toggle_duet_arm_extend(self) -> None:
         self.duet_arm_extended = not self.duet_arm_extended
         self.duet_arm_extend_pub.publish(Float32(data=1.0 if self.duet_arm_extended else 0.0))
         if self.duet_arm_extended:
-            self.arm_extend_btn.config(text="Extend Arms Flat (把手伸平): ON", bg="#2e7d32")
+            self.arm_extend_btn.config(text="[T] Extend Arms Flat (把手伸平): ON", bg="#2e7d32")
         else:
-            self.arm_extend_btn.config(text="Extend Arms Flat (把手伸平): OFF", bg="#455a64")
+            self.arm_extend_btn.config(text="[T] Extend Arms Flat (把手伸平): OFF", bg="#455a64")
         self.get_logger().info(f"DUET arm extend -> {'ON' if self.duet_arm_extended else 'OFF'}")
 
     def pulse_button(self, button_id: int) -> None:
@@ -275,7 +280,7 @@ class JoyInterface(Node):
         elif button_id == 10:
             self.active_policy = "DUET"
             self.duet_arm_extended = False
-            self.arm_extend_btn.config(text="Extend Arms Flat (把手伸平): OFF", bg="#455a64")
+            self.arm_extend_btn.config(text="[T] Extend Arms Flat (把手伸平): OFF", bg="#455a64")
             self.duet_height_var.set(0.65)
             self.update_cmd_vel()
         topic, pub = pub_map[button_id]
@@ -338,9 +343,22 @@ class JoyInterface(Node):
         if key == "space":
             self.stop_movement()
             return
+        if key == "escape":
+            self.trigger_emergency_stop()
+            return
         if key in ("w", "a", "s", "d", "q", "e"):
             self.pressed_keys.add(key)
             self._sync_axes()
+            return
+        fsm_keys = {"1": 7, "2": 0, "3": 2, "4": 1, "5": 10, "6": 3}
+        if key in fsm_keys:
+            self.pulse_button(fsm_keys[key])
+        elif key == "r":
+            self.nudge_duet_height(0.02)
+        elif key == "f":
+            self.nudge_duet_height(-0.02)
+        elif key == "t":
+            self.toggle_duet_arm_extend()
 
     def on_key_release(self, event: tk.Event) -> None:
         key = event.keysym.lower()

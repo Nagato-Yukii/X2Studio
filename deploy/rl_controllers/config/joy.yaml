@@ -24,7 +24,7 @@ joy_teleop:
       type: topic
       interface_type: std_msgs/msg/Float32
       topic_name: emergency_stop
-      deadman_buttons: [ 5, 1 ]
+      deadman_buttons: [5, 6]
       axis_mappings:
         data:
           button: 6
@@ -74,7 +74,7 @@ joy_teleop:
       type: topic
       interface_type: std_msgs/msg/Float32
       topic_name: duet_mode
-      deadman_buttons: [4, 1]
+      deadman_buttons: [1]
       axis_mappings:
         data:
           button: 1

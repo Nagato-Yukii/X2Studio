@@ -322,8 +322,10 @@ bool DuetState::loadDuetModel() {
       return false;
     }
 
-    const auto in_info = duet_session_->GetInputTypeInfo(0).GetTensorTypeAndShapeInfo();
-    const auto out_info = duet_session_->GetOutputTypeInfo(0).GetTensorTypeAndShapeInfo();
+    const Ort::TypeInfo in_type_info = duet_session_->GetInputTypeInfo(0);
+    const Ort::TypeInfo out_type_info = duet_session_->GetOutputTypeInfo(0);
+    const auto in_info = in_type_info.GetTensorTypeAndShapeInfo();
+    const auto out_info = out_type_info.GetTensorTypeAndShapeInfo();
     const auto in_shape = in_info.GetShape();
     const auto out_shape = out_info.GetShape();
 
@@ -418,16 +420,32 @@ void DuetState::updateTargetsAndObservation(
     const Proprioception& propri,
     const Command& raw_command,
     const std::vector<std::unique_ptr<HybridJointHandle>>& joint_handles) {
-  const std::array<float, 3> cur_cmd = computeDuetCommand(raw_command);
+  std::array<float, 3> cur_cmd = computeDuetCommand(raw_command);
   const float cmd_norm = std::sqrt(cur_cmd[0] * cur_cmd[0] + cur_cmd[1] * cur_cmd[1] + cur_cmd[2] * cur_cmd[2]);
-  const bool moving = (cmd_norm > moving_norm_threshold_);
+  const bool raw_moving = (cmd_norm > moving_norm_threshold_);
 
-  // 1. Update body height target with mode-dependent clamps & smooth slew rate
+  // 1. Update body height target with mode-dependent clamps & smooth slew rate.
+  //    While transitioning from standing into walking, hold velocity at zero until
+  //    current_height_cmd_ enters [walk_height_min_, walk_height_max_] so the policy
+  //    never receives an out-of-range walking height observation.
   const float raw_h = requested_height_.load(std::memory_order_relaxed);
-  const float target_h = moving ? std::clamp(raw_h, walk_height_min_, walk_height_max_)
-                                : std::clamp(raw_h, stand_height_min_, stand_height_max_);
+  const float target_h = raw_moving ? std::clamp(raw_h, walk_height_min_, walk_height_max_)
+                                    : std::clamp(raw_h, stand_height_min_, stand_height_max_);
   const float max_dh = height_slew_rate_ * control_dt_s_;
   current_height_cmd_ += std::clamp(target_h - current_height_cmd_, -max_dh, max_dh);
+  current_height_cmd_ = std::clamp(current_height_cmd_, stand_height_min_, stand_height_max_);
+
+  constexpr float kHeightEps = 1e-4F;
+  const bool height_ready_for_walk =
+      (current_height_cmd_ >= walk_height_min_ - kHeightEps) &&
+      (current_height_cmd_ <= walk_height_max_ + kHeightEps);
+  const bool moving = raw_moving && height_ready_for_walk;
+  if (!moving) {
+    cur_cmd = {0.0F, 0.0F, 0.0F};
+  }
+  const float obs_height_cmd =
+      moving ? std::clamp(current_height_cmd_, walk_height_min_, walk_height_max_)
+             : std::clamp(current_height_cmd_, stand_height_min_, stand_height_max_);
 
   // 2. Update 17-DoF upper-body targets smoothly (default vs arm-extend, walking forces waist_roll=0)
   const bool extend = arm_extend_requested_.load(std::memory_order_relaxed);
@@ -483,7 +501,7 @@ void DuetState::updateTargetsAndObservation(
       hist_ang_vel_[h] = cur_ang_vel;
       hist_gravity_[h] = cur_gravity;
       hist_cmd_[h] = cur_cmd;
-      hist_height_[h] = current_height_cmd_;
+      hist_height_[h] = obs_height_cmd;
       hist_phase_[h] = cur_phase;
       hist_q_rel_[h] = cur_q_rel;
       hist_qd_rel_[h] = cur_qd_rel;
@@ -504,7 +522,7 @@ void DuetState::updateTargetsAndObservation(
     hist_ang_vel_[kHistorySize - 1] = cur_ang_vel;
     hist_gravity_[kHistorySize - 1] = cur_gravity;
     hist_cmd_[kHistorySize - 1] = cur_cmd;
-    hist_height_[kHistorySize - 1] = current_height_cmd_;
+    hist_height_[kHistorySize - 1] = obs_height_cmd;
     hist_phase_[kHistorySize - 1] = cur_phase;
     hist_q_rel_[kHistorySize - 1] = cur_q_rel;
     hist_qd_rel_[kHistorySize - 1] = cur_qd_rel;
