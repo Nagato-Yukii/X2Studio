@@ -73,7 +73,7 @@ def _init_posture(ctx: TermContext):
         "knee": (1.60, 0.50, 3.00),
         "ankle_pitch": (0.80, 0.15, 1.50),
         "ankle_roll": (0.05, 0.10, 0.05),
-        "waist_yaw": (0.05, 0.15, 0.05),
+        "waist_roll": (0.05, 0.15, 0.05),
     }
     names = ctx.entity("joint_ids").joint_names
     keys = [

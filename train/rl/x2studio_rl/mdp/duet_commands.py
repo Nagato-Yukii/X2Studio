@@ -193,8 +193,8 @@ def _push_torch(mask, root_com_vel_w, root_link_pose_w, anchor, was_moving, step
 # Restricting shoulder_pitch upper bound (+0.8) and elbow upper bound (-0.25) avoids
 # hyper-extended arms sweeping into the floor during 0.40 m squats.
 UPPER_WORKSPACE_LIMITS: dict[str, tuple[float, float]] = {
+    "waist_yaw_joint": (-0.785, 0.785),
     "waist_pitch_joint": (-0.785, 0.785),
-    "waist_roll_joint": (-0.35, 0.35),
     "left_shoulder_pitch_joint": (-2.0, 0.8),
     "right_shoulder_pitch_joint": (-2.0, 0.8),
     "left_shoulder_roll_joint": (-0.05, 1.50),

@@ -261,7 +261,7 @@ X2_ULTRA_PERCEPTIVE_CFG = replace(
 
 # DUET controls the lower body with residual actions. The remaining real joints
 # follow external targets. MDP2 resolves both selections in articulation order.
-DUET_RL_JOINT_NAMES = LEG_JOINT_NAMES + ("waist_yaw_joint",)
+DUET_RL_JOINT_NAMES = LEG_JOINT_NAMES + ("waist_roll_joint",)
 DUET_OBS_JOINT_NAMES = tuple(name for name in _NAMES if name != "head_pitch_joint")
 DUET_UPPER_JOINT_NAMES = tuple(name for name in DUET_OBS_JOINT_NAMES if name not in DUET_RL_JOINT_NAMES)
 DUET_ACTION_SCALES = {name: _ACTION_SCALE[name] for name in DUET_RL_JOINT_NAMES}
