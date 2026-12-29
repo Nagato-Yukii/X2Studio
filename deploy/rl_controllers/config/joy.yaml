@@ -70,6 +70,16 @@ joy_teleop:
           button: 0
           scale: 1.0
 
+    duet_mode:
+      type: topic
+      interface_type: std_msgs/msg/Float32
+      topic_name: duet_mode
+      deadman_buttons: [4, 1]
+      axis_mappings:
+        data:
+          button: 1
+          scale: 1.0
+
     position_control:
       type: topic
       interface_type: std_msgs/msg/Float32

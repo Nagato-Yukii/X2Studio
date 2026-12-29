@@ -9,7 +9,8 @@
 | 模型 | 功能与范围 | 权重 |
 | --- | --- | --- |
 | `walk` (`X2-Walk-v0`) | 平地全向行走、稳站与拉手跟走，真机可行 | [`models/walk/policy.onnx`](models/walk/policy.onnx) |
-| `dreamwaq` (`X2-DreamWaQ-v0`) | 盲走复杂地形与上下楼梯（抗 0–40 ms 控制延迟） | [`models/dreamwaq/policy.onnx`](models/dreamwaq/policy.onnx) |
+| `dreamwaq` (`X2-DreamWaQ-v0`) | 盲走复杂地形与上下楼梯（抗 0–40 ms 控制延迟，**真机已测试**） | [`models/dreamwaq/policy.onnx`](models/dreamwaq/policy.onnx) |
+| `duet` (`X2-Duet-v0`) | 上下半身解耦控制（13-DoF 下肢 RL + 17-DoF 外部上肢轨迹 + 站/走高度控制） | [`models/duet/policy.onnx`](models/duet/policy.onnx) |
 
 ## 任务简介
 
@@ -33,6 +34,13 @@
 
 ![X2-DreamWaQ-v0 网络架构](docs/dreamwaq_architecture.png)
 
+### (3) `duet`（`X2-Duet-v0`）
+
+面向操作无关的上下半身解耦运控策略（**425 维 Actor 输入 = 85×5 term-major 历史帧 -> 13 维下肢 RL 动作**，控制 12 腿 + `waist_yaw`；`waist_pitch/roll` + 14 全臂（含 6 腕）+ `head_yaw` 共 17-DoF 由外部控制器/轨迹驱动，虚假自由度 `head_pitch` 锁零）：
+
+- **高度与上肢解耦控制**：支持全向速度跟踪（`vx ∈ [-0.8, 1.0] m/s`、`vy ∈ [-0.35, 0.35] m/s`、`wz ∈ [-1.0, 1.0] rad/s`）、站立骨盆高度 `0.40–0.65 m`、行走高度 `0.50–0.60 m`；仅站立时允许 `waist_roll`，行走时自动平滑回中为 `0`。
+- **轻脚步与外载鲁棒性**：采用 X2 安全上肢工作空间、单手 `0.0–1.0 kg` 负载与上肢 `0.7–1.3×` PD 随机化（兼容部署侧重力补偿与可变 PD）、骨盆锚定姿态奖励、`soft_landing` + `feet_force` 轻脚步整形、矢状面镜像损失与两阶段熵衰减（`0.01 → 0.004`）。
+
 ## 快速开始
 
 ```bash
@@ -49,6 +57,10 @@ isaaclab train --rl_library rsl_rl --task X2-Walk-v0 \
 
 # 复杂地形盲走 DreamWaQ 训练
 isaaclab train --rl_library rsl_rl --task X2-DreamWaQ-v0 \
+    --num_envs 4096 --max_iterations 20000 physics=newton_mjwarp
+
+# 上下半身解耦 DUET 训练
+isaaclab train --rl_library rsl_rl --task X2-Duet-v0 \
     --num_envs 4096 --max_iterations 20000 physics=newton_mjwarp
 
 # 可视化评估权重

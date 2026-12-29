@@ -76,6 +76,7 @@ add_library(
   src/X2Controller.cpp
   src/WalkState.cpp
   src/DreamWaqState.cpp
+  src/DuetState.cpp
   src/Utilities.cpp
 )
 

@@ -6,7 +6,7 @@ Minimal `ros2_control` test deployment stack for **AgiBot X2 Ultra (31-DoF)**. B
 joy_interface.py (/cmd_vel, FSM)
         │
         ▼
-rl_controllers (legged/X2Controller: 5-state FSM + registered 50 Hz ONNX policies: Walk, DreamWaQ)
+rl_controllers (legged/X2Controller: 5-state FSM + registered 50 Hz ONNX policies: Walk, DreamWaQ, DUET)
         │
         ▼
 legged_system (31-DoF ros2_control hardware interface @ 500 Hz, AimRT ROS 2)
@@ -52,6 +52,7 @@ export AIMDK_INSTALL_DIR=/path/to/aimdk_v1.1.0/install   # optional if at ../aim
 # Optional: test alternate checkpoints without copying files
 ./deploy/scripts/start_sim.sh policy_path:=/path/to/custom_walk.onnx
 ./deploy/scripts/start_sim.sh dreamwaq_policy_path:=/path/to/custom_dreamwaq.onnx
+./deploy/scripts/start_sim.sh duet_policy_path:=/path/to/custom_duet.onnx
 
 # Terminal 3: launch GUI teleop (or publish /cmd_vel directly)
 export AIMDK_INSTALL_DIR=/path/to/aimdk_v1.1.0/install   # optional if at ../aimdk_v1.1.0/install
@@ -59,11 +60,12 @@ source ./deploy/env.sh
 python3 ./deploy/scripts/joy_interface.py
 ```
 
-FSM sequence: **`Start / Stop Control`** (`DEFAULT -> LIE`) -> **`Mode Switch`** (`LIE -> STAND`) -> **`Enter Walk Mode`** (`/walk_mode`) or **`Enter DreamWaQ`** (`/dreamwaq_mode`, supports hot-switching with `Walk`) -> **`Position Control`** (`POLICY -> STAND`).
+FSM sequence: **`Start / Stop Control`** (`DEFAULT -> LIE`) -> **`Mode Switch`** (`LIE -> STAND`) -> **`Enter Walk Mode`** (`/walk_mode`), **`Enter DreamWaQ`** (`/dreamwaq_mode`), or **`Enter DUET Mode`** (`/duet_mode`, supports hot-switching across policies) -> **`Position Control`** (`POLICY -> STAND`).
 
 Registered policies & deploy command clamps (`x2_walk.yaml` / `joy_interface.py`, zero-command deadzone `0.05`):
 - **`Walk`** (`models/walk/policy.onnx`, `390 = 78 × 5` `term_major`, `/walk_mode`, gamepad `X`): `vx ∈ [-0.8, 1.0] m/s`, `vy ∈ [-0.30, 0.30] m/s`, `wz ∈ [-1.0, 1.0] rad/s`.
 - **`DreamWaQ`** (`models/dreamwaq/policy.onnx`, `410 = 82 × 5` `step_major` + `0.8 s` gait clock + `[-100, 100]` clip, `/dreamwaq_mode`, gamepad `RB + A`): conservative deploy limits `vx ∈ [-0.5, 0.8] m/s`, `vy ∈ [-0.35, 0.35] m/s`, `wz ∈ [-1.0, 1.0] rad/s` (training sampled up to `vx ∈ [-0.6, 1.0]`, `vy ∈ [-0.50, 0.50]`, `wz ∈ [-1.57, 1.57]`).
+- **`DUET`** (`models/duet/policy.onnx`, `425 = 85 × 5` `term_major` -> `13`-DoF RL + `17`-DoF external upper body, `/duet_mode`, gamepad `LB + B`): conservative deploy velocity limits `vx ∈ [-0.6, 0.8] m/s`, `vy ∈ [-0.30, 0.30] m/s`, `wz ∈ [-0.8, 0.8] rad/s`; standing body height `0.42–0.65 m` & walking height `0.50–0.60 m` via `/duet_body_height`; smooth outstretched flat arms toggle ("把手伸平") via `/duet_arm_extend` (`1.0` extend / `0.0` default rest).
 - Physical USB gamepad (`joy.yaml`, enabled with `use_joy_teleop:=true`) scales stick inputs to `vx ±0.8`, `vy ±0.30`, `wz ±1.0` (`LB` deadman); active controller policy clamps still enforce per-policy bounds (e.g., `vx >= -0.5` in `DreamWaQ`). Releasing `LB` immediately zeroes `/cmd_vel`, and a `0.5 s` `cmd_vel` watchdog (`SafetyCfg.cmd_vel_timeout_s`) zeroes velocity if teleop stops or disconnects.
 - GUI teleop (`joy_interface.py`): keyboard `W/S` (`vx`), `A/D` (lateral strafe `vy`), `Q/E` (yaw turn `wz`), `Space` (stop); mouse drag controls `vx` (up/down) and lateral strafe `vy` (left/right).
 

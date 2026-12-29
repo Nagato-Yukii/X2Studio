@@ -45,15 +45,15 @@ class PolicyStateBase {
   PolicyStateBase();
   virtual ~PolicyStateBase() = default;
 
-  bool configure(const rclcpp_lifecycle::LifecycleNode::SharedPtr& node);
-  void onEnter(const rclcpp::Time& now, bool hot_switch = false);
-  void step(const rclcpp::Time& now,
-            const Proprioception& propri,
-            const Command& raw_command,
-            const std::vector<std::unique_ptr<HybridJointHandle>>& joint_handles);
+  virtual bool configure(const rclcpp_lifecycle::LifecycleNode::SharedPtr& node);
+  virtual void onEnter(const rclcpp::Time& now, bool hot_switch = false);
+  virtual void step(const rclcpp::Time& now,
+                    const Proprioception& propri,
+                    const Command& raw_command,
+                    const std::vector<std::unique_ptr<HybridJointHandle>>& joint_handles);
 
-  bool enabled() const { return enabled_; }
-  bool isColdStartPending() const { return pending_cold_start_; }
+  virtual bool enabled() const { return enabled_; }
+  virtual bool isColdStartPending() const { return pending_cold_start_; }
   virtual std::string policyName() const = 0;
   virtual std::string cfgPrefix() const = 0;
   virtual int inputSize() const = 0;

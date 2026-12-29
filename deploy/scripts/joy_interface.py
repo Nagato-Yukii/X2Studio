@@ -15,8 +15,9 @@ from sensor_msgs.msg import Joy
 from std_msgs.msg import Float32
 
 POLICY_LIMITS = {
-    "Walk": (1.0, 0.8, 0.30, 1.0),          # (vx_fwd, vx_back, vy, wz)
+    "Walk": (1.0, 0.8, 0.30, 1.0),      # (vx_fwd, vx_back, vy, wz)
     "DreamWaQ": (0.8, 0.5, 0.35, 1.0),  # conservative deploy clamps from deploy_manifest.yaml
+    "DUET": (0.8, 0.6, 0.30, 0.8),      # conservative deploy clamps from models/duet/deploy_manifest.yaml
 }
 
 
@@ -34,9 +35,13 @@ class JoyInterface(Node):
         self.switch_mode_pub = self.create_publisher(Float32, "switch_mode", 10)
         self.walk_mode_pub = self.create_publisher(Float32, "walk_mode", 10)
         self.dreamwaq_mode_pub = self.create_publisher(Float32, "dreamwaq_mode", 10)
+        self.duet_mode_pub = self.create_publisher(Float32, "duet_mode", 10)
+        self.duet_height_pub = self.create_publisher(Float32, "duet_body_height", 10)
+        self.duet_arm_extend_pub = self.create_publisher(Float32, "duet_arm_extend", 10)
         self.position_control_pub = self.create_publisher(Float32, "position_control", 10)
         self.emergency_stop_pub = self.create_publisher(Float32, "emergency_stop", 10)
         self.active_policy = "Walk"
+        self.duet_arm_extended = False
 
         self.joy_msg = Joy()
         self.joy_msg.header.frame_id = "x2studio_joy_interface"
@@ -162,6 +167,7 @@ class JoyInterface(Node):
             ("Mode Switch\n(LIE ↔ STAND)", 0, "#ef6c00"),
             ("Enter Walk Mode\n(STAND / Hot-Switch)", 2, "#1565c0"),
             ("Enter DreamWaQ\n(STAND / Hot-Switch)", 1, "#00838f"),
+            ("Enter DUET Mode\n(STAND / Hot-Switch)", 10, "#0277bd"),
             ("Position Control\n(POLICY → STAND)", 3, "#6a1b9a"),
         ]
 
@@ -187,6 +193,47 @@ class JoyInterface(Node):
             else:
                 btn.grid(row=idx // 2, column=idx % 2, padx=8, pady=8, sticky="ew")
 
+        duet_frame = tk.LabelFrame(
+            frame,
+            text="DUET Upper-Body & Height Controls",
+            font=("Arial", 10, "bold"),
+            bg="#f4f6f8",
+            fg="#1e293b",
+            padx=8,
+            pady=6,
+        )
+        duet_frame.pack(fill="x", padx=12, pady=(8, 4))
+
+        self.duet_height_var = tk.DoubleVar(value=0.65)
+        tk.Label(
+            duet_frame,
+            text="Body Height (Stand 0.42–0.65 m | Walk 0.50–0.60 m):",
+            bg="#f4f6f8",
+            fg="#475569",
+            font=("Arial", 9),
+        ).pack(anchor="w")
+        tk.Scale(
+            duet_frame,
+            from_=0.42,
+            to=0.65,
+            resolution=0.01,
+            orient="horizontal",
+            variable=self.duet_height_var,
+            command=self.on_duet_height_change,
+            bg="#f4f6f8",
+            highlightthickness=0,
+        ).pack(fill="x", pady=(0, 6))
+
+        self.arm_extend_btn = tk.Button(
+            duet_frame,
+            text="Extend Arms Flat (把手伸平): OFF",
+            bg="#455a64",
+            fg="white",
+            font=("Arial", 10, "bold"),
+            command=self.toggle_duet_arm_extend,
+        )
+        self.arm_extend_btn.pack(fill="x")
+
         tk.Button(
             frame,
             text="EMERGENCY STOP (DAMPING)",
@@ -195,7 +242,20 @@ class JoyInterface(Node):
             font=("Arial", 11, "bold"),
             height=2,
             command=self.trigger_emergency_stop,
-        ).pack(fill="x", padx=16, pady=(16, 4))
+        ).pack(fill="x", padx=16, pady=(12, 4))
+
+    def on_duet_height_change(self, value: str) -> None:
+        h = clamp(float(value), 0.42, 0.65)
+        self.duet_height_pub.publish(Float32(data=h))
+
+    def toggle_duet_arm_extend(self) -> None:
+        self.duet_arm_extended = not self.duet_arm_extended
+        self.duet_arm_extend_pub.publish(Float32(data=1.0 if self.duet_arm_extended else 0.0))
+        if self.duet_arm_extended:
+            self.arm_extend_btn.config(text="Extend Arms Flat (把手伸平): ON", bg="#2e7d32")
+        else:
+            self.arm_extend_btn.config(text="Extend Arms Flat (把手伸平): OFF", bg="#455a64")
+        self.get_logger().info(f"DUET arm extend -> {'ON' if self.duet_arm_extended else 'OFF'}")
 
     def pulse_button(self, button_id: int) -> None:
         pub_map = {
@@ -203,6 +263,7 @@ class JoyInterface(Node):
             0: ("/switch_mode", self.switch_mode_pub),
             2: ("/walk_mode", self.walk_mode_pub),
             1: ("/dreamwaq_mode", self.dreamwaq_mode_pub),
+            10: ("/duet_mode", self.duet_mode_pub),
             3: ("/position_control", self.position_control_pub),
         }
         if button_id == 2:
@@ -210,6 +271,12 @@ class JoyInterface(Node):
             self.update_cmd_vel()
         elif button_id == 1:
             self.active_policy = "DreamWaQ"
+            self.update_cmd_vel()
+        elif button_id == 10:
+            self.active_policy = "DUET"
+            self.duet_arm_extended = False
+            self.arm_extend_btn.config(text="Extend Arms Flat (把手伸平): OFF", bg="#455a64")
+            self.duet_height_var.set(0.65)
             self.update_cmd_vel()
         topic, pub = pub_map[button_id]
         pub.publish(Float32(data=1.0))

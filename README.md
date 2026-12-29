@@ -9,7 +9,8 @@ Locomotion RL training workspace for **AgiBot X2 Ultra (31-DoF)** targeting **Is
 | Model | Summary | Checkpoint |
 | --- | --- | --- |
 | `walk` (`X2-Walk-v0`) | Flat-ground omni-walk, stand & hand-guide (Sim2Real ready) | [`models/walk/policy.onnx`](models/walk/policy.onnx) |
-| `dreamwaq` (`X2-DreamWaQ-v0`) | Blind rough-terrain & stair locomotion (0–40 ms latency robust) | [`models/dreamwaq/policy.onnx`](models/dreamwaq/policy.onnx) |
+| `dreamwaq` (`X2-DreamWaQ-v0`) | Blind rough-terrain & stair locomotion (0–40 ms latency robust, **real-robot tested**) | [`models/dreamwaq/policy.onnx`](models/dreamwaq/policy.onnx) |
+| `duet` (`X2-Duet-v0`) | Decoupled 13-DoF RL lower body + 17-DoF external upper body & height control | [`models/duet/policy.onnx`](models/duet/policy.onnx) |
 
 ## Task Overview
 
@@ -33,6 +34,13 @@ A blind rough-terrain & stair locomotion policy (**410-dim actor input = 82×5 s
 
 ![X2-DreamWaQ-v0 Network Architecture](docs/dreamwaq_architecture.png)
 
+### (3) `duet` (`X2-Duet-v0`)
+
+A manipulation-agnostic decoupled loco-manipulation policy (**425-dim actor input = 85×5 term-major history -> 13-DoF RL actions** for 12 legs + `waist_yaw`, while 17 upper-body joints — `waist_pitch/roll`, 14 arm joints including wrists, and `head_yaw` — are driven externally and dummy `head_pitch` is held at 0):
+
+- **Height & Upper-Body Decoupling**: Tracks omnidirectional velocity (`vx ∈ [-0.8, 1.0] m/s`, `vy ∈ [-0.35, 0.35] m/s`, `wz ∈ [-1.0, 1.0] rad/s`), standing pelvis height `0.40–0.65 m`, and walking height `0.50–0.60 m` (`waist_roll` permitted while standing and smoothly returned to `0` during walking).
+- **Light Footsteps & Payload Robustness**: Trained with X2 safe upper-body workspace limits, `0.0–1.0 kg` per-hand payload + upper-body PD gain randomization (`0.7–1.3×`), pelvis-anchored posture rewards, `soft_landing` + `feet_force` light-footstep shaping, sagittal mirror loss, and two-stage entropy decay (`0.01 -> 0.004`).
+
 ## Quickstart
 
 ```bash
@@ -49,6 +57,10 @@ isaaclab train --rl_library rsl_rl --task X2-Walk-v0 \
 
 # Blind rough-terrain DreamWaQ training
 isaaclab train --rl_library rsl_rl --task X2-DreamWaQ-v0 \
+    --num_envs 4096 --max_iterations 20000 physics=newton_mjwarp
+
+# Decoupled upper/lower-body DUET training
+isaaclab train --rl_library rsl_rl --task X2-Duet-v0 \
     --num_envs 4096 --max_iterations 20000 physics=newton_mjwarp
 
 # Visualize a checkpoint

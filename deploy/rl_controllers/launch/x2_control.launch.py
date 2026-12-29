@@ -41,6 +41,7 @@ def launch_setup(context, *args, **kwargs):
     stand_cfg = ctrl_params.setdefault("StandCfg", {})
     walk_cfg = ctrl_params.setdefault("WalkCfg", {})
     dreamwaq_cfg = ctrl_params.setdefault("DreamWaQCfg", {})
+    duet_cfg = ctrl_params.setdefault("DuetCfg", {})
 
     update_rate = int(LaunchConfiguration("controller_update_rate").perform(context))
     decimation = int(LaunchConfiguration("policy_decimation").perform(context))
@@ -51,6 +52,8 @@ def launch_setup(context, *args, **kwargs):
     walk_cfg["decimation"] = decimation
     dreamwaq_cfg["decimation"] = decimation
     dreamwaq_cfg["control_dt_s"] = float(decimation) / float(update_rate)
+    duet_cfg["decimation"] = decimation
+    duet_cfg["control_dt_s"] = float(decimation) / float(update_rate)
 
     policy_path = LaunchConfiguration("policy_path").perform(context)
     if not policy_path and not walk_cfg.get("policy_file"):
@@ -63,6 +66,12 @@ def launch_setup(context, *args, **kwargs):
         dreamwaq_policy_path = str((repo_root / "models" / "dreamwaq" / "policy.onnx").resolve())
     if dreamwaq_policy_path:
         dreamwaq_cfg["policy_file"] = dreamwaq_policy_path
+
+    duet_policy_path = LaunchConfiguration("duet_policy_path").perform(context)
+    if not duet_policy_path and not duet_cfg.get("policy_file"):
+        duet_policy_path = str((repo_root / "models" / "duet" / "policy.onnx").resolve())
+    if duet_policy_path:
+        duet_cfg["policy_file"] = duet_policy_path
 
     runtime_cfg = tempfile.NamedTemporaryFile(
         mode="w", delete=False, suffix=".yaml", prefix="x2studio_rl_ctrl_", dir="/tmp"
@@ -147,6 +156,11 @@ def generate_launch_description():
                 "dreamwaq_policy_path",
                 default_value="",
                 description="Override DreamWaQ ONNX policy path (defaults to <X2Studio>/models/dreamwaq/policy.onnx).",
+            ),
+            DeclareLaunchArgument(
+                "duet_policy_path",
+                default_value="",
+                description="Override DUET ONNX policy path (defaults to <X2Studio>/models/duet/policy.onnx).",
             ),
             DeclareLaunchArgument(
                 "urdf_path",
