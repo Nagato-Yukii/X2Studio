@@ -473,7 +473,7 @@ REWARDS = {
     "pelvis_orientation_l2": mdp2.Reward(
         Term(torch=_pelvis_orientation_l2_torch, warp=_pelvis_orientation_l2),
         {"root": _robot.root_link_pose_w, "gravity": mdp2.Entity("scene").gravity_w, "height": _height},
-        weight=-5.0,
+        weight=-2.5,
     ),
     "variable_posture": mdp2.Reward(
         variable_posture,
@@ -535,7 +535,7 @@ REWARDS = {
     "feet_force": mdp2.Reward(
         Term(torch=_feet_force_torch, warp=_feet_force),
         {"history": _history},
-        params={"threshold": 330.0},
+        params={"threshold": 420.0},
         weight=-0.003,
     ),
     "action_smoothness_l2": mdp2.Reward(action_smoothness_l2, {"actions": mdp2.last_action}, weight=-0.02),

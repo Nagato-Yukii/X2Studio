@@ -61,7 +61,15 @@ hands = robot.bodies(".*_wrist_roll_link")
 torso_body = robot.bodies("torso_link")
 foot_bodies = robot.bodies(".*_ankle_roll_link")
 foot_sensors = contact_forces.bodies(".*_ankle_roll_link")
-illegal_contact_sensors = contact_forces.bodies("(?!.*ankle_roll.*).*")
+illegal_contact_sensors = contact_forces.bodies(
+    "pelvis",
+    "torso_link",
+    "waist_yaw_link",
+    "waist_pitch_link",
+    ".*_hip_.*_link",
+    ".*_knee_link",
+    ".*_ankle_pitch_link",
+)
 base_contact_sensors = contact_forces.bodies("pelvis", "torso_link")
 
 
@@ -243,7 +251,6 @@ TASK = mdp2.TaskCfg(
     },
     rewards={
         **duet_terms.REWARDS,
-        "lin_vel_z_l2": mdp2.Reward(core_mdp.lin_vel_z_l2, ROOT, weight=-2.0),
         "pelvis_ang_vel_xy_l2": mdp2.Reward(core_mdp.ang_vel_xy_l2, ROOT, weight=-0.22),
         "track_lin_vel_xy_exp": mdp2.Reward(
             core_mdp.track_lin_vel_xy_yaw_frame_exp,
@@ -344,7 +351,7 @@ TASK = mdp2.TaskCfg(
         "termination_penalty": mdp2.Reward(
             core_mdp.is_terminated,
             inputs={"terminated": mdp2.terminated},
-            weight=-50.0,
+            weight=-200.0,
         ),
     },
     terminations={
@@ -367,15 +374,6 @@ TASK = mdp2.TaskCfg(
             },
             params={"filter_index": 0, "threshold": 1.0},
         ),
-        "joint_vel_limit": mdp2.Termination(
-            x2_mdp.joint_vel_out_of_limit_scaled,
-            inputs={
-                "joint_vel": robot.joint_vel,
-                "soft_joint_vel_limits": robot.soft_joint_vel_limits,
-                "joint_ids": policy_joints,
-            },
-            params={"limit_scale": 1.0 / 0.9},
-        ),
     },
     events={
         **duet_commands.EVENTS,
@@ -393,7 +391,7 @@ TASK = mdp2.TaskCfg(
             core_mdp.randomize_rigid_body_mass,
             mode=mdp2.EventMode.STARTUP,
             inputs={"asset": robot, "body_ids": hands},
-            params={"mass_distribution_params": (0.25, 1.75), "operation": "add"},
+            params={"mass_distribution_params": (0.0, 1.0), "operation": "add"},
         ),
         # The core CoM event draws one offset per world, so use separate draws for each hand.
         **{
@@ -415,7 +413,7 @@ TASK = mdp2.TaskCfg(
             core_mdp.randomize_rigid_body_mass,
             mode=mdp2.EventMode.STARTUP,
             inputs={"asset": robot, "body_ids": torso_body},
-            params={"mass_distribution_params": (-1.5, 3.5), "operation": "add"},
+            params={"mass_distribution_params": (-1.0, 2.0), "operation": "add"},
         ),
         "base_com": mdp2.Event(
             core_mdp.randomize_rigid_body_com,

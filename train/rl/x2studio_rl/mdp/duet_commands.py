@@ -38,27 +38,47 @@ def _velocity(
     world: int,
     command: wp.array2d(dtype=float),
     steps: wp.array(dtype=wp.int32),
+    init_progress: float,
     ramp_steps: float,
     lin_vel_x: wp.vec2f,
     lin_vel_y: wp.vec2f,
     ang_vel_z: wp.vec2f,
+    deadzone: float,
     rng: wp.int32,
 ):
-    t = wp.min(float(steps[world]) / ramp_steps, 1.0)
+    t = wp.min(init_progress + float(steps[world]) / ramp_steps, 1.0)
     scale = 0.5 + 0.5 * t
     if wp.randf(wp.rand_init(rng, 3)) < 0.20 + 0.10 * t:
         scale = 0.0
-    command[world, 0] = scale * wp.randf(wp.rand_init(rng, 0), lin_vel_x[0], lin_vel_x[1])
-    command[world, 1] = scale * wp.randf(wp.rand_init(rng, 1), lin_vel_y[0], lin_vel_y[1])
-    command[world, 2] = scale * wp.randf(wp.rand_init(rng, 2), ang_vel_z[0], ang_vel_z[1])
+    vx = scale * wp.randf(wp.rand_init(rng, 0), lin_vel_x[0], lin_vel_x[1])
+    vy = scale * wp.randf(wp.rand_init(rng, 1), lin_vel_y[0], lin_vel_y[1])
+    wz = scale * wp.randf(wp.rand_init(rng, 2), ang_vel_z[0], ang_vel_z[1])
+    if wp.abs(vx) < deadzone:
+        vx = 0.0
+    if wp.abs(vy) < deadzone:
+        vy = 0.0
+    if wp.abs(wz) < deadzone:
+        wz = 0.0
+    if wp.length(wp.vec3f(vx, vy, wz)) <= 0.1:
+        vx = 0.0
+        vy = 0.0
+        wz = 0.0
+    command[world, 0] = vx
+    command[world, 1] = vy
+    command[world, 2] = wz
 
 
-def _velocity_torch(mask, command, steps, ramp_steps, lin_vel_x, lin_vel_y, ang_vel_z, rng):
-    t = (steps / ramp_steps).clamp_max(1.0)
+def _velocity_torch(mask, command, steps, init_progress, ramp_steps, lin_vel_x, lin_vel_y, ang_vel_z, deadzone, rng):
+    t = (init_progress + steps / ramp_steps).clamp_max(1.0)
     stand = uniform(rng, 0.0, 1.0, offset=3) < 0.20 + 0.10 * t
     scale = torch.where(stand, 0.0, 0.5 + 0.5 * t)
+    vals = []
     for i, bounds in enumerate((lin_vel_x, lin_vel_y, ang_vel_z)):
-        _write(command[:, i], scale * uniform(rng, *bounds, offset=i), mask)
+        v = scale * uniform(rng, *bounds, offset=i)
+        vals.append(torch.where(v.abs() < deadzone, 0.0, v))
+    vel = torch.stack(vals, dim=1)
+    vel = torch.where((vel.norm(dim=1, keepdim=True) <= 0.1), 0.0, vel)
+    _write(command, vel, mask)
 
 
 # Draw both modes so a velocity change between height resamples takes effect immediately.
@@ -80,11 +100,12 @@ def _height(
     velocity: wp.array2d(dtype=float),
     heights: wp.array2d(dtype=float),
     steps: wp.array(dtype=wp.int32),
+    init_progress: float,
     ramp_steps: float,
     walk_range: wp.vec2f,
     rng: wp.int32,
 ):
-    t = wp.min(float(steps[world]) / ramp_steps, 1.0)
+    t = wp.min(init_progress + float(steps[world]) / ramp_steps, 1.0)
     nominal = wp.randf(wp.rand_init(rng, 0)) < 0.50 - 0.35 * t
     floor = wp.max(0.40, 0.58 - 0.18 * t)
     heights[world, 0] = wp.where(nominal, 0.65, wp.randf(wp.rand_init(rng, 1), floor, 0.65))
@@ -92,8 +113,8 @@ def _height(
     _select_height(world, command, velocity, heights)
 
 
-def _height_torch(mask, command, velocity, heights, steps, ramp_steps, walk_range, rng):
-    t = (steps / ramp_steps).clamp_max(1.0)
+def _height_torch(mask, command, velocity, heights, steps, init_progress, ramp_steps, walk_range, rng):
+    t = (init_progress + steps / ramp_steps).clamp_max(1.0)
     nominal = uniform(rng, 0.0, 1.0) < 0.50 - 0.35 * t
     floor = (0.58 - 0.18 * t).clamp_min(0.40)
     stand = floor + uniform(rng, 0.0, 1.0, offset=1) * (0.65 - floor)
@@ -147,10 +168,11 @@ def _push(
     anchor: wp.array2d(dtype=float),
     was_moving: wp.array(dtype=float),
     steps: wp.array(dtype=wp.int32),
+    init_progress: float,
     ramp_steps: float,
     rng: wp.int32,
 ):
-    scale = 0.1 + 0.9 * wp.min(float(steps[world]) / ramp_steps, 1.0)
+    scale = 0.1 + 0.9 * wp.min(init_progress + float(steps[world]) / ramp_steps, 1.0)
     dv = wp.spatial_vectorf()
     pos = wp.transform_get_translation(root_link_pose_w[world])
     for i in range(2):
@@ -160,20 +182,48 @@ def _push(
     root_com_vel_w[world] = root_com_vel_w[world] + dv
 
 
-def _push_torch(mask, root_com_vel_w, root_link_pose_w, anchor, was_moving, steps, ramp_steps, rng):
-    scale = 0.1 + 0.9 * (steps / ramp_steps).clamp_max(1.0)
+def _push_torch(mask, root_com_vel_w, root_link_pose_w, anchor, was_moving, steps, init_progress, ramp_steps, rng):
+    scale = 0.1 + 0.9 * (init_progress + steps / ramp_steps).clamp_max(1.0)
     dv = scale[:, None] * uniform(rng, -0.5, 0.5, shape=(2,))
     _write(root_com_vel_w[:, :2], root_com_vel_w[:, :2] + dv, mask)
     _write(anchor, root_link_pose_w[:, :2], mask & (was_moving < 0.5))
 
 
+# Safe upper-body workspace (rad) adapted to X2 Ultra, intersected with USD soft limits.
+# Restricting shoulder_pitch upper bound (+0.8) and elbow upper bound (-0.25) avoids
+# hyper-extended arms sweeping into the floor during 0.40 m squats.
+UPPER_WORKSPACE_LIMITS: dict[str, tuple[float, float]] = {
+    "waist_pitch_joint": (-0.785, 0.785),
+    "waist_roll_joint": (-0.35, 0.35),
+    "left_shoulder_pitch_joint": (-2.0, 0.8),
+    "right_shoulder_pitch_joint": (-2.0, 0.8),
+    "left_shoulder_roll_joint": (-0.05, 1.50),
+    "right_shoulder_roll_joint": (-1.50, 0.05),
+    "left_shoulder_yaw_joint": (-1.0, 1.0),
+    "right_shoulder_yaw_joint": (-1.0, 1.0),
+    "left_elbow_joint": (-1.80, -0.25),
+    "right_elbow_joint": (-1.80, -0.25),
+    "left_wrist_yaw_joint": (-1.2, 1.2),
+    "right_wrist_yaw_joint": (-1.2, 1.2),
+    "left_wrist_pitch_joint": (-0.50, 0.50),
+    "right_wrist_pitch_joint": (-0.50, 0.50),
+    "left_wrist_roll_joint": (-0.65, 0.65),
+    "right_wrist_roll_joint": (-0.65, 0.65),
+    "head_yaw_joint": (-0.33, 0.33),
+}
+
+
 def _init_workspace(ctx: TermContext, **params):
-    """Cache the USD soft limit intersection and side of each resolved joint."""
+    """Cache the USD soft limit intersection with X2 safe workspace and side of each joint."""
     ids = ctx.inputs["joint_ids"].long()
     names = [ctx.entity("joint_ids").joint_names[i] for i in ids.tolist()]
-    limits = ctx.inputs["soft_joint_pos_limits"][:, ids]
-    pitch = names.index("waist_pitch_joint")
-    limits[:, pitch] = limits[:, pitch].clamp(-0.785, 0.785)
+    limits = ctx.inputs["soft_joint_pos_limits"][:, ids].clone()
+    for idx, name in enumerate(names):
+        if name not in UPPER_WORKSPACE_LIMITS:
+            raise ValueError(f"Missing workspace limit for DUET upper-body joint {name!r}")
+        ws_lo, ws_hi = UPPER_WORKSPACE_LIMITS[name]
+        limits[:, idx, 0] = limits[:, idx, 0].clamp_min(ws_lo)
+        limits[:, idx, 1] = limits[:, idx, 1].clamp_max(ws_hi)
     lo, hi = limits.unbind(-1)
     default = ctx.inputs["default_joint_pos"][:, ids]
     if not ((lo <= default) & (default <= hi)).all():
@@ -202,16 +252,20 @@ def _sample_pose(
     side: wp.array(dtype=float),
     clean: wp.array(dtype=float),
     enabled: wp.array(dtype=float),
+    init_progress: float,
     ramp_steps: float,
+    clean_env_ratio_init: float,
     clean_env_ratio: float,
     hold_prob: float,
     stationary_arm_prob: float,
     rng: wp.int32,
 ):
+    t = wp.min(init_progress + float(steps[world]) / ramp_steps, 1.0)
     reset = episode[world] == 0
     if reset:
-        clean[world] = wp.where(wp.randf(wp.rand_init(rng, 0)) < clean_env_ratio, 1.0, 0.0)
-    ratio = 0.15 + 0.85 * wp.min(float(steps[world]) / ramp_steps, 1.0)
+        clean_prob = clean_env_ratio_init + (clean_env_ratio - clean_env_ratio_init) * t
+        clean[world] = wp.where(wp.randf(wp.rand_init(rng, 0)) < clean_prob, 1.0, 0.0)
+    ratio = 0.15 + 0.85 * t
     hold = not reset and (enabled[world] > 0.5 or wp.randf(wp.rand_init(rng, 1)) < hold_prob)
     for j in range(joint_ids.shape[0]):
         i = joint_ids[j]
@@ -246,18 +300,22 @@ def _sample_pose_torch(
     side,
     clean,
     enabled,
+    init_progress,
     ramp_steps,
+    clean_env_ratio_init,
     clean_env_ratio,
     hold_prob,
     stationary_arm_prob,
     rng,
 ):
+    t = (init_progress + steps / ramp_steps).clamp_max(1.0)
     reset = episode == 0
     rest = default_joint_pos[:, joint_ids]
-    _write(clean, (uniform(rng, 0.0, 1.0) < clean_env_ratio).float(), mask & reset)
+    clean_prob = clean_env_ratio_init + (clean_env_ratio - clean_env_ratio_init) * t
+    _write(clean, (uniform(rng, 0.0, 1.0) < clean_prob).float(), mask & reset)
     _write(command, rest, mask & reset)
     _write(traj_vel, 0.0, mask & reset)
-    ratio = 0.15 + 0.85 * (steps / ramp_steps).clamp_max(1.0)
+    ratio = 0.15 + 0.85 * t
     hold = ~reset & ((enabled > 0.5) | (uniform(rng, 0.0, 1.0, offset=1) < hold_prob))
     stationary = (side < 2) & (uniform(rng, 0.0, 1.0, (3,), offset=2)[:, side.long()] < stationary_arm_prob)
     sample = lo + uniform(rng, 0.0, 1.0, (len(joint_ids),), offset=5) * (hi - lo)
@@ -278,15 +336,23 @@ def _advance_pose(
     joint_ids: wp.array(dtype=wp.int32),
     roll_id: wp.array(dtype=wp.int32),
     velocity: wp.array2d(dtype=float),
+    steps: wp.array(dtype=wp.int32),
     lo: wp.array2d(dtype=float),
     hi: wp.array2d(dtype=float),
     external: wp.array2d(dtype=float),
     enabled: wp.array(dtype=float),
+    init_progress: float,
+    ramp_steps: float,
     dt: float,
+    vmax_init: float,
     vmax: float,
+    amax_init: float,
     amax: float,
 ):
-    h = 0.5 * amax * dt
+    t = wp.min(init_progress + float(steps[world]) / ramp_steps, 1.0)
+    v_lim = vmax_init + (vmax - vmax_init) * t
+    a_lim = amax_init + (amax - amax_init) * t
+    h = 0.5 * a_lim * dt
     for j in range(joint_ids.shape[0]):
         target = wp.where(enabled[world] > 0.5, external[world, j], sampled[world, j])
         if joint_ids[j] == roll_id[0] and _moving(world, velocity):
@@ -296,9 +362,9 @@ def _advance_pose(
         pos = command[world, j]
         vel = traj_vel[world, j]
         err = goal[world, j] - pos
-        speed = wp.sqrt(h * h + 2.0 * amax * wp.abs(err)) - h
-        desired = wp.sign(err) * wp.min(vmax, wp.min(speed, wp.abs(err) / dt))
-        vel += wp.clamp(desired - vel, -amax * dt, amax * dt)
+        speed = wp.sqrt(h * h + 2.0 * a_lim * wp.abs(err)) - h
+        desired = wp.sign(err) * wp.min(v_lim, wp.min(speed, wp.abs(err) / dt))
+        vel += wp.clamp(desired - vel, -a_lim * dt, a_lim * dt)
         next_pos = wp.clamp(pos + dt * vel, lo[world, j], hi[world, j])
         command[world, j] = next_pos
         traj_vel[world, j] = (next_pos - pos) / dt
@@ -313,23 +379,31 @@ def _advance_pose_torch(
     joint_ids,
     roll_id,
     velocity,
+    steps,
     lo,
     hi,
     external,
     enabled,
+    init_progress,
+    ramp_steps,
     dt,
+    vmax_init,
     vmax,
+    amax_init,
     amax,
 ):
+    t = (init_progress + steps / ramp_steps).clamp_max(1.0)[:, None]
+    v_lim = vmax_init + (vmax - vmax_init) * t
+    a_lim = amax_init + (amax - amax_init) * t
     target = torch.where(enabled[:, None] > 0.5, external, sampled)
     gated = _moving_torch(velocity)[:, None] & (joint_ids == roll_id[0])
     _write(sampled, torch.where(gated, 0.0, sampled), mask)
     _write(goal, torch.where(gated, 0.0, target).clamp(lo, hi), mask)
     err = goal - command
-    h = 0.5 * amax * dt
-    speed = torch.sqrt(h * h + 2.0 * amax * err.abs()) - h
-    desired = err.sign() * torch.minimum(speed.clamp_max(vmax), err.abs() / dt)
-    vel = traj_vel + (desired - traj_vel).clamp(-amax * dt, amax * dt)
+    h = 0.5 * a_lim * dt
+    speed = torch.sqrt(h * h + 2.0 * a_lim * err.abs()) - h
+    desired = err.sign() * torch.minimum(torch.minimum(speed, v_lim), err.abs() / dt)
+    vel = traj_vel + (desired - traj_vel).clamp(-a_lim * dt, a_lim * dt)
     next_pos = (command + dt * vel).clamp(lo, hi)
     _write(traj_vel, (next_pos - command) / dt, mask)
     _write(command, next_pos, mask)
@@ -381,10 +455,12 @@ COMMANDS = {
         Term(warp=_velocity, torch=_velocity_torch, shape=("worlds", 3), random=True),
         inputs={"steps": mdp2.steps},
         params={
+            "init_progress": 0.0,
             "ramp_steps": float(6000 * _STEPS_PER_ITER),
             "lin_vel_x": (-0.8, 1.0),
-            "lin_vel_y": (-0.45, 0.45),
+            "lin_vel_y": (-0.35, 0.35),
             "ang_vel_z": (-1.0, 1.0),
+            "deadzone": 0.08,
         },
         resampling_time_range=(3.0, 8.0),
     ),
@@ -397,7 +473,7 @@ COMMANDS = {
             state={"heights": State(("worlds", 2))},
         ),
         inputs={"steps": mdp2.steps, "velocity": mdp2.commands.base_velocity},
-        params={"ramp_steps": float(6000 * _STEPS_PER_ITER), "walk_range": (0.50, 0.60)},
+        params={"init_progress": 0.0, "ramp_steps": float(6000 * _STEPS_PER_ITER), "walk_range": (0.50, 0.60)},
         resampling_time_range=(3.0, 8.0),
     ),
     "idle_anchor": mdp2.Command(
@@ -438,11 +514,15 @@ COMMANDS = {
             "episode": mdp2.episode_length,
         },
         params={
+            "init_progress": 0.0,
             "dt": mdp2.step_dt,
-            "vmax": 2.0,
-            "amax": 8.0,
+            "vmax_init": 0.8,
+            "vmax": 2.5,
+            "amax_init": 3.0,
+            "amax": 10.0,
             "hold_prob": 0.25,
             "stationary_arm_prob": 0.20,
+            "clean_env_ratio_init": 0.40,
             "clean_env_ratio": 0.10,
             "ramp_steps": float(7000 * _STEPS_PER_ITER),
         },
@@ -475,7 +555,7 @@ EVENTS = {
             "was_moving": mdp2.term_state("commands.idle_anchor", "was_moving"),
         },
         outputs={"root_com_vel_w": _robot.root_com_vel_w, "anchor": mdp2.commands.idle_anchor},
-        params={"ramp_steps": float(5000 * _STEPS_PER_ITER)},
+        params={"init_progress": 0.0, "ramp_steps": float(5000 * _STEPS_PER_ITER)},
         mode=mdp2.EventMode.INTERVAL,
         interval_range_s=(4.0, 7.0),
     ),
