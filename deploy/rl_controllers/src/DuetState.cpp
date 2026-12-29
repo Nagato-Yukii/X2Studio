@@ -432,13 +432,15 @@ void DuetState::updateTargetsAndObservation(
   const float target_h = raw_moving ? std::clamp(raw_h, walk_height_min_, walk_height_max_)
                                     : std::clamp(raw_h, stand_height_min_, stand_height_max_);
   const float max_dh = height_slew_rate_ * control_dt_s_;
-  current_height_cmd_ += std::clamp(target_h - current_height_cmd_, -max_dh, max_dh);
+  if (std::fabs(target_h - current_height_cmd_) <= max_dh) {
+    current_height_cmd_ = target_h;
+  } else {
+    current_height_cmd_ += (target_h > current_height_cmd_) ? max_dh : -max_dh;
+  }
   current_height_cmd_ = std::clamp(current_height_cmd_, stand_height_min_, stand_height_max_);
 
-  constexpr float kHeightEps = 1e-4F;
   const bool height_ready_for_walk =
-      (current_height_cmd_ >= walk_height_min_ - kHeightEps) &&
-      (current_height_cmd_ <= walk_height_max_ + kHeightEps);
+      (current_height_cmd_ >= walk_height_min_) && (current_height_cmd_ <= walk_height_max_);
   const bool moving = raw_moving && height_ready_for_walk;
   if (!moving) {
     cur_cmd = {0.0F, 0.0F, 0.0F};
