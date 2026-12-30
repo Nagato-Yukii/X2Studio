@@ -8,7 +8,7 @@
 
 | 模型 | 功能与范围 | 权重 |
 | --- | --- | --- |
-| `walk` (`X2-Walk-v0`) | 平地全向行走、稳站与拉手跟走，真机可行 | [`models/walk/policy.onnx`](models/walk/policy.onnx) |
+| `walk` (`X2-Walk-v0`) | 平地全向行走、稳站与拉手跟走（**真机已测试**） | [`models/walk/policy.onnx`](models/walk/policy.onnx) |
 | `dreamwaq` (`X2-DreamWaQ-v0`) | 盲走复杂地形与上下楼梯（抗 0–40 ms 控制延迟，**真机已测试**） | [`models/dreamwaq/policy.onnx`](models/dreamwaq/policy.onnx) |
 | `duet` (`X2-Duet-v0`) | 上下半身解耦控制（13-DoF 下肢 RL + 17-DoF 外部上肢轨迹 + 站/走高度控制） | [`models/duet/policy.onnx`](models/duet/policy.onnx) |
 
@@ -40,6 +40,10 @@
 
 - **高度与上肢解耦控制**：支持全向速度跟踪（`vx ∈ [-0.8, 1.0] m/s`、`vy ∈ [-0.35, 0.35] m/s`、`wz ∈ [-1.0, 1.0] rad/s`）、站立骨盆高度 `0.40–0.65 m`、行走高度 `0.50–0.60 m`（`0.80 s` 步态周期）；RL 稳定 `waist_roll`，上肢补偿器支持未知末端静负载抗扰及可选 IMU 世界系躯干竖直自稳。
 - **轻脚步与外载鲁棒性**：采用 X2 安全上肢工作空间、单手 `0.0–1.0 kg` 负载与上肢 `0.7–1.3×` PD 随机化（兼容部署侧重力补偿与可变 PD）、骨盆锚定姿态奖励、`soft_landing` + `feet_force` 轻脚步整形、矢状面镜像损失与两阶段熵衰减（`0.01 → 0.004`）。
+
+![X2-Duet-v0 网络架构](docs/duet_architecture.png)
+
+![UpperBodyCompensator 上肢补偿控制器架构](docs/upper_body_compensator.png)
 
 ## 快速开始
 
@@ -79,9 +83,12 @@ ROS 2 仿真（Sim2Sim）与真机测试部署请见 [`deploy/README.md`](deploy
 - [unitree_rl_lab](https://github.com/unitreerobotics/unitree_rl_lab) — 参考了人形机器人全向步态奖励整形、横向稳定正则与外推随机化设计。
 - [whole_body_tracking (BeyondMimic)](https://github.com/HybridRobotics/whole_body_tracking) — 参考了基于转子惯量的二阶 PD / `action_scale` 参数化与关节速度软硬限位处理。
 - [Link-U-OS/rl_deploy](https://github.com/Link-U-OS/rl_deploy) — `deploy/` 中的 ROS 2 `ros2_control` 硬件抽象层（`legged_system`）与安全状态机框架（`rl_controllers`）基于其精简适配。
+- [G1Studio](https://github.com/Nagato-Yukii/G1Studio) 与 [DUET (Kapalik Khanal)](https://github.com/kapalikkhanal)（[项目主页](https://kapalik.com/)）— 参考了上下半身解耦 DUET 运控架构与 Unitree G1 工程化实践。
 - [AimRT](https://github.com/AimRT/AimRT) 与 [AgibotTech](https://github.com/AgibotTech)（[AimDK X2 文档](https://x2-aimdk.agibot.com/)）— 提供 ROS 2 通信中间件、`aimdk_msgs` 协议与智元 X2 Ultra 平台资源。
 
 ### 参考论文
+
+- **DUET** — *DUET: Decoupled Upper- and Lower-Body Execution for Task-Agnostic Humanoid Loco-Manipulation*（[arXiv:2610.23872](https://arxiv.org/abs/2610.23872)）：启发了 `X2-Duet-v0` 的操作无关上下半身解耦下肢 RL + 外部上肢控制架构。
 
 - **SuperSONIC** — *SuperSONIC: Scaling and Unifying Perceptive Skills for Humanoid Loco-manipulation*, NVIDIA GEAR Lab（[项目主页](https://nvlabs.github.io/SuperSONIC/)）：启发了分任务独立 Critic（Per-Task Critics）多任务架构、训练期辅助重建模块（reconstructed module）与架构图风格。
 - **BeyondMimic** — *BeyondMimic: From Motion Tracking to Versatile Humanoid Control via Guided Diffusion*（[arXiv:2508.08241](https://arxiv.org/abs/2508.08241)）：参考了执行器 PD / 动作缩放公式与关节速度护栏设计。
