@@ -2,6 +2,8 @@
 
 Minimal `ros2_control` test deployment stack for **AgiBot X2 Ultra (31-DoF)**. Both MuJoCo Sim2Sim and real-robot testing communicate over the exact same `aimdk_msgs` ROS 2 topics, so the controller (`legged/X2Controller`) is completely agnostic to whether it is connected to simulation or hardware.
 
+![X2Studio Deployment Architecture](../docs/deploy_architecture.png)
+
 ```text
 joy_interface.py (/cmd_vel, FSM)
         │

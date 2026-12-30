@@ -73,6 +73,8 @@ isaaclab play --rl_library rsl_rl --task X2-Walk-v0 --checkpoint latest --viz ne
 
 ROS 2 仿真（Sim2Sim）与真机测试部署请见 [`deploy/README.md`](deploy/README.md)（请在**独立终端**中运行，避免与训练侧 Python 3.12 虚拟环境混用）。
 
+![X2Studio 部署架构](docs/deploy_architecture.png)
+
 ## 参考
 
 ### 开源仓库

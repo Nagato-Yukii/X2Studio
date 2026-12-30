@@ -73,6 +73,8 @@ isaaclab play --rl_library rsl_rl --task X2-Walk-v0 --checkpoint latest --viz ne
 
 For ROS 2 Sim2Sim / real-robot test deployment (run in a **separate shell** without the RL Python 3.12 venv), see [`deploy/README.md`](deploy/README.md).
 
+![X2Studio Deployment Architecture](docs/deploy_architecture.png)
+
 ## References
 
 ### Repositories
