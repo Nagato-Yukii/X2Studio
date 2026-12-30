@@ -47,6 +47,32 @@ def _track_base_height_torch(root, poses, feet, height):
 
 
 @wp.func
+def _base_height_below_minimum(
+    world: int,
+    root: wp.array(dtype=wp.transformf),
+    poses: wp.array2d(dtype=wp.transformf),
+    feet: wp.array(dtype=wp.int32),
+    minimum_height: float,
+) -> bool:
+    z = (
+        wp.min(
+            wp.transform_get_translation(poses[world, feet[0]])[2],
+            wp.transform_get_translation(poses[world, feet[1]])[2],
+        )
+        - FOOT_SOLE_OFFSET_Z
+    )
+    return (wp.transform_get_translation(root[world])[2] - z) < minimum_height
+
+
+def _base_height_below_minimum_torch(root, poses, feet, *, minimum_height: float = 0.25):
+    z = poses[:, feet, 2].amin(1) - FOOT_SOLE_OFFSET_Z
+    return (root[:, 2] - z) < minimum_height
+
+
+base_height_below_minimum = Term(torch=_base_height_below_minimum_torch, warp=_base_height_below_minimum)
+
+
+@wp.func
 def _pelvis_orientation_l2(
     world: int,
     root: wp.array(dtype=wp.transformf),
@@ -287,8 +313,8 @@ contacts = Term(
 log_forces = Term(warp=_log_forces, torch=_log_forces_torch, shape=("worlds", 6))
 
 
-# Integer phase avoids left/right contact disagreement at cycle boundaries (32 steps = 0.64 s).
-_PERIOD = 32
+# Integer phase avoids left/right contact disagreement at cycle boundaries (40 steps = 0.80 s).
+_PERIOD = 40
 
 
 @wp.func

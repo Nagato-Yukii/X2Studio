@@ -201,8 +201,8 @@ UPPER_WORKSPACE_LIMITS: dict[str, tuple[float, float]] = {
     "right_shoulder_roll_joint": (-1.50, 0.05),
     "left_shoulder_yaw_joint": (-1.0, 1.0),
     "right_shoulder_yaw_joint": (-1.0, 1.0),
-    "left_elbow_joint": (-1.80, -0.25),
-    "right_elbow_joint": (-1.80, -0.25),
+    "left_elbow_joint": (-1.80, -0.05),
+    "right_elbow_joint": (-1.80, -0.05),
     "left_wrist_yaw_joint": (-1.2, 1.2),
     "right_wrist_yaw_joint": (-1.2, 1.2),
     "left_wrist_pitch_joint": (-0.50, 0.50),
@@ -212,24 +212,52 @@ UPPER_WORKSPACE_LIMITS: dict[str, tuple[float, float]] = {
     "head_yaw_joint": (-0.33, 0.33),
 }
 
+# Typical dual-arm forward carry / outstretched box-holding workspace (rad), sampled with carry_prob.
+CARRY_WORKSPACE_LIMITS: dict[str, tuple[float, float]] = {
+    "waist_yaw_joint": (-0.25, 0.25),
+    "waist_pitch_joint": (-0.08, 0.22),
+    "left_shoulder_pitch_joint": (-1.57, -1.05),
+    "right_shoulder_pitch_joint": (-1.57, -1.05),
+    "left_shoulder_roll_joint": (0.05, 0.25),
+    "right_shoulder_roll_joint": (-0.25, -0.05),
+    "left_shoulder_yaw_joint": (-0.20, 0.20),
+    "right_shoulder_yaw_joint": (-0.20, 0.20),
+    "left_elbow_joint": (-0.55, -0.05),
+    "right_elbow_joint": (-0.55, -0.05),
+    "left_wrist_yaw_joint": (-0.25, 0.25),
+    "right_wrist_yaw_joint": (-0.25, 0.25),
+    "left_wrist_pitch_joint": (-0.20, 0.20),
+    "right_wrist_pitch_joint": (-0.20, 0.20),
+    "left_wrist_roll_joint": (-0.20, 0.20),
+    "right_wrist_roll_joint": (-0.20, 0.20),
+    "head_yaw_joint": (-0.20, 0.20),
+}
+
 
 def _init_workspace(ctx: TermContext, **params):
     """Cache the USD soft limit intersection with X2 safe workspace and side of each joint."""
     ids = ctx.inputs["joint_ids"].long()
     names = [ctx.entity("joint_ids").joint_names[i] for i in ids.tolist()]
     limits = ctx.inputs["soft_joint_pos_limits"][:, ids].clone()
+    carry_limits = limits.clone()
     for idx, name in enumerate(names):
         if name not in UPPER_WORKSPACE_LIMITS:
             raise ValueError(f"Missing workspace limit for DUET upper-body joint {name!r}")
         ws_lo, ws_hi = UPPER_WORKSPACE_LIMITS[name]
         limits[:, idx, 0] = limits[:, idx, 0].clamp_min(ws_lo)
         limits[:, idx, 1] = limits[:, idx, 1].clamp_max(ws_hi)
+        c_lo, c_hi = CARRY_WORKSPACE_LIMITS.get(name, (ws_lo, ws_hi))
+        carry_limits[:, idx, 0] = carry_limits[:, idx, 0].clamp_min(max(ws_lo, c_lo))
+        carry_limits[:, idx, 1] = carry_limits[:, idx, 1].clamp_max(min(ws_hi, c_hi))
     lo, hi = limits.unbind(-1)
+    carry_lo, carry_hi = carry_limits.unbind(-1)
     default = ctx.inputs["default_joint_pos"][:, ids]
     if not ((lo <= default) & (default <= hi)).all():
         raise ValueError("DUET upper body workspace must contain the default posture")
     ctx.state["lo"].copy_(lo)
     ctx.state["hi"].copy_(hi)
+    ctx.state["carry_lo"].copy_(carry_lo)
+    ctx.state["carry_hi"].copy_(carry_hi)
     groups = [0 if name.startswith("left_") else 1 if name.startswith("right_") else 2 for name in names]
     ctx.state["side"].copy_(torch.tensor(groups, device=limits.device))
 
@@ -249,6 +277,8 @@ def _sample_pose(
     episode: wp.array(dtype=wp.int32),
     lo: wp.array2d(dtype=float),
     hi: wp.array2d(dtype=float),
+    carry_lo: wp.array2d(dtype=float),
+    carry_hi: wp.array2d(dtype=float),
     side: wp.array(dtype=float),
     clean: wp.array(dtype=float),
     enabled: wp.array(dtype=float),
@@ -258,6 +288,7 @@ def _sample_pose(
     clean_env_ratio: float,
     hold_prob: float,
     stationary_arm_prob: float,
+    carry_prob: float,
     rng: wp.int32,
 ):
     t = wp.min(init_progress + float(steps[world]) / ramp_steps, 1.0)
@@ -267,6 +298,7 @@ def _sample_pose(
         clean[world] = wp.where(wp.randf(wp.rand_init(rng, 0)) < clean_prob, 1.0, 0.0)
     ratio = 0.15 + 0.85 * t
     hold = not reset and (enabled[world] > 0.5 or wp.randf(wp.rand_init(rng, 1)) < hold_prob)
+    carry = wp.randf(wp.rand_init(rng, 4)) < carry_prob
     for j in range(joint_ids.shape[0]):
         i = joint_ids[j]
         rest = default_joint_pos[world, i]
@@ -276,8 +308,10 @@ def _sample_pose(
         if i == roll_id[0] and _moving(world, velocity):
             sampled[world, j] = 0.0
         elif not hold:
-            stationary = side[j] < 2.0 and wp.randf(wp.rand_init(rng, 2 + int(side[j]))) < stationary_arm_prob
-            sample = wp.randf(wp.rand_init(rng, 5 + j), lo[world, j], hi[world, j])
+            stationary = (not carry) and side[j] < 2.0 and wp.randf(wp.rand_init(rng, 2 + int(side[j]))) < stationary_arm_prob
+            j_lo = wp.where(carry, carry_lo[world, j], lo[world, j])
+            j_hi = wp.where(carry, carry_hi[world, j], hi[world, j])
+            sample = wp.randf(wp.rand_init(rng, 5 + j), j_lo, j_hi)
             target = wp.where(clean[world] > 0.5, rest, rest + ratio * (sample - rest))
             sampled[world, j] = wp.where(stationary, command[world, j], target)
         goal[world, j] = sampled[world, j]
@@ -297,6 +331,8 @@ def _sample_pose_torch(
     episode,
     lo,
     hi,
+    carry_lo,
+    carry_hi,
     side,
     clean,
     enabled,
@@ -306,6 +342,7 @@ def _sample_pose_torch(
     clean_env_ratio,
     hold_prob,
     stationary_arm_prob,
+    carry_prob,
     rng,
 ):
     t = (init_progress + steps / ramp_steps).clamp_max(1.0)
@@ -317,8 +354,11 @@ def _sample_pose_torch(
     _write(traj_vel, 0.0, mask & reset)
     ratio = 0.15 + 0.85 * t
     hold = ~reset & ((enabled > 0.5) | (uniform(rng, 0.0, 1.0, offset=1) < hold_prob))
-    stationary = (side < 2) & (uniform(rng, 0.0, 1.0, (3,), offset=2)[:, side.long()] < stationary_arm_prob)
-    sample = lo + uniform(rng, 0.0, 1.0, (len(joint_ids),), offset=5) * (hi - lo)
+    carry = uniform(rng, 0.0, 1.0, offset=4) < carry_prob
+    stationary = (~carry[:, None]) & (side < 2) & (uniform(rng, 0.0, 1.0, (3,), offset=2)[:, side.long()] < stationary_arm_prob)
+    j_lo = torch.where(carry[:, None], carry_lo, lo)
+    j_hi = torch.where(carry[:, None], carry_hi, hi)
+    sample = j_lo + uniform(rng, 0.0, 1.0, (len(joint_ids),), offset=5) * (j_hi - j_lo)
     target = torch.where(clean[:, None] > 0.5, rest, rest + ratio[:, None] * (sample - rest))
     target = torch.where(hold[:, None], sampled, torch.where(stationary, command, target))
     _write(sampled, torch.where(_moving_torch(velocity)[:, None] & (joint_ids == roll_id[0]), 0.0, target), mask)
@@ -499,6 +539,8 @@ COMMANDS = {
                 "clean": State(),
                 "lo": State(("worlds", "joint_ids"), persistent=True),
                 "hi": State(("worlds", "joint_ids"), persistent=True),
+                "carry_lo": State(("worlds", "joint_ids"), persistent=True),
+                "carry_hi": State(("worlds", "joint_ids"), persistent=True),
                 "side": State(("joint_ids",), persistent=True),
                 "external": State(("worlds", "joint_ids"), persistent=True),
                 "enabled": State(persistent=True),
@@ -516,17 +558,18 @@ COMMANDS = {
         params={
             "init_progress": 0.0,
             "dt": mdp2.step_dt,
-            "vmax_init": 0.8,
-            "vmax": 2.5,
-            "amax_init": 3.0,
-            "amax": 10.0,
-            "hold_prob": 0.25,
-            "stationary_arm_prob": 0.20,
-            "clean_env_ratio_init": 0.40,
-            "clean_env_ratio": 0.10,
-            "ramp_steps": float(7000 * _STEPS_PER_ITER),
+            "vmax_init": 0.5,
+            "vmax": 1.2,
+            "amax_init": 1.5,
+            "amax": 4.0,
+            "hold_prob": 0.45,
+            "stationary_arm_prob": 0.35,
+            "carry_prob": 0.20,
+            "clean_env_ratio_init": 0.45,
+            "clean_env_ratio": 0.25,
+            "ramp_steps": float(6000 * _STEPS_PER_ITER),
         },
-        resampling_time_range=(1.5, 3.5),
+        resampling_time_range=(3.0, 6.0),
     ),
 }
 

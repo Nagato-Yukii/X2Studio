@@ -271,17 +271,17 @@ _DUET_PROFILE = get_actuator_profile("duet_upper_body", _SPEC)
 def _duet_actuator(names: tuple[str, ...]) -> ImplicitActuatorCfg:
     return _group_actuator(
         names,
-        kp_overrides={name: _DUET_PROFILE[name]["kp"] for name in names},
-        kd_overrides={name: _DUET_PROFILE[name]["kd"] for name in names},
+        kp_overrides={name: _DUET_PROFILE[name]["kp"] for name in names if name in _DUET_PROFILE},
+        kd_overrides={name: _DUET_PROFILE[name]["kd"] for name in names if name in _DUET_PROFILE},
     )
 
 
 X2_ULTRA_DUET_CFG = replace(
     X2_ULTRA_CFG,
     actuators={
-        "pf96": _group_actuator(_PF96_JOINTS),
-        "pf74": _group_actuator(_PF74_JOINTS),
-        "pf59_active": _group_actuator(_PF59_ACTIVE_JOINTS),
+        "pf96": _duet_actuator(_PF96_JOINTS),
+        "pf74": _duet_actuator(_PF74_JOINTS),
+        "pf59_active": _duet_actuator(_PF59_ACTIVE_JOINTS),
         "wrist_yaw": _duet_actuator(_WRIST_YAW_DAMPED_JOINTS),
         "wrist_hand": _duet_actuator(_WRIST_HAND_DAMPED_JOINTS),
         "head": _duet_actuator(HEAD_JOINT_NAMES),

@@ -59,11 +59,11 @@ std::vector<int64_t> defaultObsToMj30() {
 }
 
 std::vector<int64_t> defaultRlToMj13() {
-  return {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12};
+  return {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 14};
 }
 
 std::vector<int64_t> defaultUpperToMj17() {
-  return {13, 14, 29, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28};
+  return {12, 13, 29, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28};
 }
 
 std::vector<double> defaultRlPos13() {
@@ -75,23 +75,23 @@ std::vector<double> defaultRlPos13() {
 std::vector<double> defaultRlKp13() {
   return {133.241870, 133.241870, 133.241870, 133.241870, 33.615754, 12.804825,
           133.241870, 133.241870, 133.241870, 133.241870, 33.615754, 12.804825,
-          133.241870};
+          12.804825};
 }
 
 std::vector<double> defaultRlKd13() {
   return {8.482441, 8.482441, 8.482441, 8.482441, 2.140045, 0.815180,
           8.482441, 8.482441, 8.482441, 8.482441, 2.140045, 0.815180,
-          8.482441};
+          0.815180};
 }
 
 std::vector<double> defaultRlActionScale13() {
   return {0.202639, 0.202639, 0.202639, 0.202639, 0.240958, 0.421716,
           0.202639, 0.202639, 0.202639, 0.202639, 0.240958, 0.421716,
-          0.202639};
+          0.843432};
 }
 
 // Order matches defaultUpperToMj17:
-// [waist_pitch, waist_roll, head_yaw, L_sh_p, L_sh_r, L_sh_y, L_elb, L_w_y, L_w_p, L_w_r,
+// [waist_yaw, waist_pitch, head_yaw, L_sh_p, L_sh_r, L_sh_y, L_elb, L_w_y, L_w_p, L_w_r,
 //  R_sh_p, R_sh_r, R_sh_y, R_elb, R_w_y, R_w_p, R_w_r]
 std::vector<double> defaultUpperPos17() {
   return {0.0, 0.0, 0.0,
@@ -107,15 +107,15 @@ std::vector<double> defaultArmExtendPos17() {
 }
 
 std::vector<double> defaultUpperKp17() {
-  return {12.804825, 12.804825, 8.0,
-          33.615754, 33.615754, 12.804825, 12.804825, 12.804825, 80.543850, 80.543850,
-          33.615754, 33.615754, 12.804825, 12.804825, 12.804825, 80.543850, 80.543850};
+  return {133.241870, 40.0, 8.0,
+          33.615754, 33.615754, 12.804825, 12.804825, 12.804825, 10.0, 10.0,
+          33.615754, 33.615754, 12.804825, 12.804825, 12.804825, 10.0, 10.0};
 }
 
 std::vector<double> defaultUpperKd17() {
-  return {0.815180, 0.815180, 0.5,
-          2.140045, 2.140045, 0.815180, 0.815180, 0.815180, 5.127580, 5.127580,
-          2.140045, 2.140045, 0.815180, 0.815180, 0.815180, 5.127580, 5.127580};
+  return {8.482441, 2.5, 0.5,
+          2.140045, 2.140045, 0.815180, 0.815180, 0.815180, 0.5, 0.5,
+          2.140045, 2.140045, 0.815180, 0.815180, 0.815180, 0.5, 0.5};
 }
 
 }  // namespace
@@ -203,6 +203,27 @@ bool DuetState::loadDuetCfg(const rclcpp_lifecycle::LifecycleNode::SharedPtr& no
   declareIfMissing<std::vector<double>>(node, p + "upper_kp", defaultUpperKp17());
   declareIfMissing<std::vector<double>>(node, p + "upper_kd", defaultUpperKd17());
 
+  // Upper-body disturbance / gravity compensator (outputs kp, kd, target_angle)
+  declareIfMissing<bool>(node, p + "upper_comp_enabled", true);
+  declareIfMissing<bool>(node, p + "upper_comp_world_level_enabled", true);
+  declareIfMissing<double>(node, p + "upper_comp_world_level_max_rad", 0.26);
+  declareIfMissing<double>(node, p + "upper_comp_world_level_lpf_hz", 3.0);
+  declareIfMissing<double>(node, p + "upper_comp_deadband_rad", 0.003);
+  declareIfMissing<double>(node, p + "upper_comp_lpf_cutoff_hz", 8.0);
+  declareIfMissing<double>(node, p + "upper_comp_vel_gate_rad_s", 0.35);
+  declareIfMissing<std::vector<double>>(
+      node, p + "upper_comp_kp_scale",
+      std::vector<double>{1.0, 1.8, 1.0, 1.5, 1.5, 1.5, 2.0, 1.0, 1.0, 1.0, 1.5, 1.5, 1.5, 2.0, 1.0, 1.0, 1.0});
+  declareIfMissing<std::vector<double>>(
+      node, p + "upper_comp_kd_scale",
+      std::vector<double>{1.2, 2.5, 1.2, 2.0, 2.0, 2.0, 2.5, 1.0, 1.0, 1.0, 2.0, 2.0, 2.0, 2.5, 1.0, 1.0, 1.0});
+  declareIfMissing<std::vector<double>>(
+      node, p + "upper_comp_ki",
+      std::vector<double>{0.8, 0.4, 0.5, 1.5, 1.5, 1.2, 1.5, 0.0, 0.0, 0.0, 1.5, 1.5, 1.2, 1.5, 0.0, 0.0, 0.0});
+  declareIfMissing<std::vector<double>>(
+      node, p + "upper_comp_max_rad",
+      std::vector<double>{0.25, 0.45, 0.15, 0.48, 0.48, 0.65, 0.63, 0.60, 0.20, 0.20, 0.48, 0.48, 0.65, 0.63, 0.60, 0.20, 0.20});
+
   if (!node->get_parameter(p + "policy_file", duet_policy_file_) || duet_policy_file_.empty()) {
     RCLCPP_ERROR_STREAM(duet_logger_, "[DUET] Missing " << p << "policy_file.");
     return false;
@@ -265,7 +286,7 @@ bool DuetState::loadDuetCfg(const rclcpp_lifecycle::LifecycleNode::SharedPtr& no
     seen[static_cast<std::size_t>(mj)] = true;
     default_by_mj[static_cast<std::size_t>(mj)] = rl_default_pos_[i];
   }
-  waist_roll_upper_idx_ = -1;
+  waist_pitch_upper_idx_ = -1;
   for (int i = 0; i < kUpperJointSize; ++i) {
     const int mj = upper_to_mujoco_idx_[i];
     if (mj < 0 || mj >= kNumRobotJoints || seen[static_cast<std::size_t>(mj)]) {
@@ -274,8 +295,8 @@ bool DuetState::loadDuetCfg(const rclcpp_lifecycle::LifecycleNode::SharedPtr& no
     }
     seen[static_cast<std::size_t>(mj)] = true;
     default_by_mj[static_cast<std::size_t>(mj)] = upper_default_pos_[i];
-    if (mj == 14) {  // waist_roll_joint in MuJoCo order
-      waist_roll_upper_idx_ = i;
+    if (mj == 13) {  // waist_pitch_joint in MuJoCo order
+      waist_pitch_upper_idx_ = i;
     }
   }
   for (int i = 0; i < kObsJointSize; ++i) {
@@ -290,6 +311,33 @@ bool DuetState::loadDuetCfg(const rclcpp_lifecycle::LifecycleNode::SharedPtr& no
   default_stand_height_ = std::clamp(default_stand_height_, stand_height_min_, stand_height_max_);
   requested_height_.store(default_stand_height_, std::memory_order_relaxed);
   current_height_cmd_ = default_stand_height_;
+
+  UpperBodyCompensator<kUpperJointSize>::Config comp_cfg;
+  comp_cfg.base_kp = upper_kp_;
+  comp_cfg.base_kd = upper_kd_;
+  (void)node->get_parameter(p + "upper_comp_enabled", comp_cfg.enabled);
+  (void)node->get_parameter(p + "upper_comp_world_level_enabled", world_level_enabled_);
+  double comp_tmp = 0.0;
+  if (node->get_parameter(p + "upper_comp_world_level_max_rad", comp_tmp)) {
+    world_level_max_rad_ = std::max(0.0F, static_cast<float>(comp_tmp));
+  }
+  if (node->get_parameter(p + "upper_comp_world_level_lpf_hz", comp_tmp)) {
+    world_level_lpf_hz_ = std::max(0.2F, static_cast<float>(comp_tmp));
+  }
+  if (node->get_parameter(p + "upper_comp_deadband_rad", comp_tmp)) comp_cfg.deadband_rad = static_cast<float>(comp_tmp);
+  if (node->get_parameter(p + "upper_comp_lpf_cutoff_hz", comp_tmp)) comp_cfg.lpf_cutoff_hz = static_cast<float>(comp_tmp);
+  if (node->get_parameter(p + "upper_comp_vel_gate_rad_s", comp_tmp)) comp_cfg.vel_gate_rad_s = static_cast<float>(comp_tmp);
+  if (!getFloatArray(node, p + "upper_comp_kp_scale", comp_cfg.kp_scale) ||
+      !getFloatArray(node, p + "upper_comp_kd_scale", comp_cfg.kd_scale) ||
+      !getFloatArray(node, p + "upper_comp_ki", comp_cfg.ki) ||
+      !getFloatArray(node, p + "upper_comp_max_rad", comp_cfg.max_comp_rad)) {
+    RCLCPP_ERROR_STREAM(duet_logger_, "[DUET] Failed to load 17-element upper_comp_* array parameters.");
+    return false;
+  }
+  upper_comp_dt_s_ = (duet_decimation_ > 0) ? (control_dt_s_ / static_cast<float>(duet_decimation_)) : 0.002F;
+  upper_comp_.configure(comp_cfg);
+  RCLCPP_INFO_STREAM(duet_logger_, "[DUET] UpperBodyCompensator=" << (comp_cfg.enabled ? "ON" : "OFF")
+                                   << " (dt=" << upper_comp_dt_s_ << "s, lpf=" << comp_cfg.lpf_cutoff_hz << "Hz)");
   return true;
 }
 
@@ -370,6 +418,8 @@ void DuetState::resetPolicyState() {
   for (auto& f : hist_qd_rel_) f.fill(0.0F);
   for (auto& f : hist_last_act_) f.fill(0.0F);
   duet_policy_step_ = 0;
+  world_level_pitch_lp_ = 0.0F;
+  upper_comp_.reset();
 }
 
 void DuetState::onEnter(const rclcpp::Time& /*now*/, bool hot_switch) {
@@ -449,14 +499,25 @@ void DuetState::updateTargetsAndObservation(
       moving ? std::clamp(current_height_cmd_, walk_height_min_, walk_height_max_)
              : std::clamp(current_height_cmd_, stand_height_min_, stand_height_max_);
 
-  // 2. Update 17-DoF upper-body targets smoothly (default vs arm-extend, walking forces waist_roll=0)
+  // 2. Update 17-DoF upper-body targets smoothly (default vs arm-extend, optional IMU world-level torso pitch)
+  const float gx_grav = sanitizeFinite(static_cast<float>(propri.projectedGravity(0)), 0.0F);
+  const float gz_grav = sanitizeFinite(static_cast<float>(propri.projectedGravity(2)), -1.0F);
+  // projectedGravity = R_y(pitch)^T * [0, 0, -1]^T = [sin(pitch), 0, -cos(pitch)]^T
+  // pitch > 0 means pelvis tilted forward, pitch < 0 means pelvis leaning backward.
+  const float pelvis_pitch_raw = std::atan2(gx_grav, -gz_grav);
+  const float omega_lvl = kTwoPi * world_level_lpf_hz_;
+  const float alpha_lvl = (omega_lvl * control_dt_s_) / (1.0F + omega_lvl * control_dt_s_);
+  world_level_pitch_lp_ += alpha_lvl * (pelvis_pitch_raw - world_level_pitch_lp_);
+
   const bool extend = arm_extend_requested_.load(std::memory_order_relaxed);
   const auto& desired_upper = extend ? arm_extend_pos_ : upper_default_pos_;
   const float max_dq = upper_slew_rate_ * control_dt_s_;
   for (int i = 0; i < kUpperJointSize; ++i) {
     float goal = desired_upper[i];
-    if (moving && i == waist_roll_upper_idx_) {
-      goal = 0.0F;
+    if (world_level_enabled_ && i == waist_pitch_upper_idx_) {
+      // Counteract pelvis lean so torso stays world-vertical (and outstretched arms stay parallel to ground)
+      const float pitch_comp = std::clamp(world_level_pitch_lp_, -world_level_max_rad_, world_level_max_rad_);
+      goal -= pitch_comp;
     }
     upper_target_q_[i] += std::clamp(goal - upper_target_q_[i], -max_dq, max_dq);
   }
@@ -588,7 +649,10 @@ void DuetState::applyDuetCommands(const std::vector<std::unique_ptr<HybridJointH
   for (int i = 0; i < kUpperJointSize; ++i) {
     const int mj_idx = upper_to_mujoco_idx_[i];
     if (joint_handles[mj_idx]) {
-      joint_handles[mj_idx]->setCommand(upper_target_q_[i], 0.0, upper_kp_[i], upper_kd_[i], 0.0);
+      const float q_meas = static_cast<float>(joint_handles[mj_idx]->getPosCurr());
+      const float qd_meas = static_cast<float>(joint_handles[mj_idx]->getVelCurr());
+      const auto cmd = upper_comp_.updateJoint(static_cast<std::size_t>(i), upper_target_q_[i], q_meas, qd_meas, upper_comp_dt_s_);
+      joint_handles[mj_idx]->setCommand(cmd.target_angle, 0.0, cmd.kp, cmd.kd, 0.0);
     }
   }
   if (dummy_mujoco_idx_ >= 0 && dummy_mujoco_idx_ < static_cast<int>(joint_handles.size()) &&

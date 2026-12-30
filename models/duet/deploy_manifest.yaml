@@ -1,9 +1,9 @@
 model:
-  name: x2_duet_ppo_model_22998
+  name: x2_duet_ppo_clean_model_8000
   task: X2-Duet-v0
   robot: x2_ultra
   spec_version: 1.3.0
-  iteration: 22998
+  iteration: 8000
   onnx_opset: 17
   input_name: obs
   input_shape:
@@ -13,13 +13,15 @@ model:
   output_shape:
   - 1
   - 13
-  notes: 'Decoupled upper/lower-body DUET policy (13-DoF RL: 12 legs + waist_yaw;
-    17-DoF external upper body: waist_pitch/roll + 14 arms + head_yaw; 1-DoF locked
-    dummy head_pitch). Trained 20k + 3k X2-adapted v2 fine-tune.'
+  notes: 'Decoupled upper/lower-body DUET policy (13-DoF RL: 12 legs + waist_roll;
+    17-DoF external upper body: waist_yaw/pitch + 14 arms + head_yaw; 1-DoF locked
+    dummy head_pitch). Trained from scratch on mild floor-tolerance terrain with
+    0.80 s (40-step) gait clock, real-robot-safe micro-wrist PD (10/0.5), and
+    moderate waist_pitch PD (40/2.5) to iter 8000 (EpLen 1000, TimeOut 99.05%).'
 artifacts:
   onnx:
     file: policy.onnx
-    sha256: 29382562258b669c35f2db9a9de9d23b7e3ee88f80d37b5d9581843ea9efaf61
+    sha256: 0329bf2e6df462ed880adf94d082665c83024151bf2c8783d078ef3302df9332
     opset_version: 17
     input_name: obs
     input_shape:
@@ -32,15 +34,15 @@ artifacts:
     - 13
     output_dtype: float32
     external_data_sidecar: false
-    max_abs_diff_vs_pytorch: 9.537e-06
+    max_abs_diff_vs_pytorch: 5.722e-06
 timing:
   physics_hz: 500
   physics_dt_s: 0.002
   control_hz: 50
   control_dt_s: 0.02
   decimation: 10
-  gait_period_steps: 32
-  gait_period_s: 0.64
+  gait_period_steps: 40
+  gait_period_s: 0.80
 command_limits:
   training:
     lin_vel_x_mps:
@@ -113,7 +115,7 @@ observation:
     - 60
     per_frame_dim: 2
     scale: 1.0
-    period_steps: 32
+    period_steps: 40
   - name: joint_pos_rel
     slice:
     - 60
@@ -279,7 +281,7 @@ joints:
   - right_knee_joint
   - right_ankle_pitch_joint
   - right_ankle_roll_joint
-  - waist_yaw_joint
+  - waist_roll_joint
   rl_to_mujoco_idx_13:
   - 0
   - 1
@@ -293,10 +295,10 @@ joints:
   - 9
   - 10
   - 11
-  - 12
+  - 14
   upper_joint_names_17:
+  - waist_yaw_joint
   - waist_pitch_joint
-  - waist_roll_joint
   - head_yaw_joint
   - left_shoulder_pitch_joint
   - left_shoulder_roll_joint
@@ -313,8 +315,8 @@ joints:
   - right_wrist_pitch_joint
   - right_wrist_roll_joint
   upper_to_mujoco_idx_17:
+  - 12
   - 13
-  - 14
   - 29
   - 15
   - 16
@@ -454,31 +456,31 @@ joints:
     velocity_limit: 13.5693
     armature: 0.0032435
   - rl_idx: 12
-    mujoco_idx: 12
-    name: waist_yaw_joint
-    default_pos: 0.0
-    kp: 133.24187
-    kd: 8.482441
-    action_scale: 0.202639
-    effort_limit: 108.0
-    velocity_limit: 10.7424
-    armature: 0.03375056
-  upper_joints:
-  - upper_idx: 0
-    mujoco_idx: 13
-    name: waist_pitch_joint
-    default_pos: 0.0
-    kp: 12.804825
-    kd: 0.81518
-    effort_limit: 43.2
-    velocity_limit: 11.7792
-    armature: 0.0032435
-  - upper_idx: 1
     mujoco_idx: 14
     name: waist_roll_joint
     default_pos: 0.0
     kp: 12.804825
     kd: 0.81518
+    action_scale: 0.843432
+    effort_limit: 43.2
+    velocity_limit: 11.7792
+    armature: 0.0032435
+  upper_joints:
+  - upper_idx: 0
+    mujoco_idx: 12
+    name: waist_yaw_joint
+    default_pos: 0.0
+    kp: 133.24187
+    kd: 8.482441
+    effort_limit: 108.0
+    velocity_limit: 10.7424
+    armature: 0.03375056
+  - upper_idx: 1
+    mujoco_idx: 13
+    name: waist_pitch_joint
+    default_pos: 0.0
+    kp: 40.0
+    kd: 2.5
     effort_limit: 43.2
     velocity_limit: 11.7792
     armature: 0.0032435
@@ -540,8 +542,8 @@ joints:
     mujoco_idx: 20
     name: left_wrist_pitch_joint
     default_pos: 0.0
-    kp: 80.543868
-    kd: 5.127582
+    kp: 10.0
+    kd: 0.5
     effort_limit: 4.32
     velocity_limit: 3.7692
     armature: 0.020402
@@ -549,8 +551,8 @@ joints:
     mujoco_idx: 21
     name: left_wrist_roll_joint
     default_pos: 0.0
-    kp: 80.543868
-    kd: 5.127582
+    kp: 10.0
+    kd: 0.5
     effort_limit: 4.32
     velocity_limit: 3.7692
     armature: 0.020402
@@ -603,8 +605,8 @@ joints:
     mujoco_idx: 27
     name: right_wrist_pitch_joint
     default_pos: 0.0
-    kp: 80.543868
-    kd: 5.127582
+    kp: 10.0
+    kd: 0.5
     effort_limit: 4.32
     velocity_limit: 3.7692
     armature: 0.020402
@@ -612,8 +614,8 @@ joints:
     mujoco_idx: 28
     name: right_wrist_roll_joint
     default_pos: 0.0
-    kp: 80.543868
-    kd: 5.127582
+    kp: 10.0
+    kd: 0.5
     effort_limit: 4.32
     velocity_limit: 3.7692
     armature: 0.020402

@@ -10,6 +10,7 @@
 #include <std_msgs/msg/float32.hpp>
 
 #include "rl_controllers/PolicyStateBase.h"
+#include "rl_controllers/UpperBodyCompensator.h"
 
 namespace legged {
 
@@ -79,7 +80,7 @@ class DuetState : public PolicyStateBase {
   std::string duet_policy_file_;
   int duet_decimation_{10};
   float control_dt_s_{0.02F};
-  int gait_period_steps_{32};
+  int gait_period_steps_{40};
   float duet_ang_vel_scale_{0.2F};
   float duet_dof_vel_scale_{0.05F};
   float duet_cmd_vx_min_{-0.6F};
@@ -105,7 +106,6 @@ class DuetState : public PolicyStateBase {
   std::array<int, kObsJointSize> obs_to_mujoco_idx_{};
   std::array<int, kRlActionSize> rl_to_mujoco_idx_{};
   std::array<int, kUpperJointSize> upper_to_mujoco_idx_{};
-  int waist_roll_upper_idx_{1};  // index of waist_roll_joint inside upper_to_mujoco_idx_
 
   std::array<float, kObsJointSize> obs_default_pos_{};
   std::array<float, kRlActionSize> rl_default_pos_{};
@@ -117,6 +117,13 @@ class DuetState : public PolicyStateBase {
   std::array<float, kUpperJointSize> arm_extend_pos_{};
   std::array<float, kUpperJointSize> upper_kp_{};
   std::array<float, kUpperJointSize> upper_kd_{};
+  UpperBodyCompensator<kUpperJointSize> upper_comp_;
+  float upper_comp_dt_s_{0.002F};
+  int waist_pitch_upper_idx_{-1};
+  bool world_level_enabled_{true};
+  float world_level_max_rad_{0.26F};
+  float world_level_lpf_hz_{3.0F};
+  float world_level_pitch_lp_{0.0F};
 
   // Live runtime state
   std::atomic<float> requested_height_{0.65F};

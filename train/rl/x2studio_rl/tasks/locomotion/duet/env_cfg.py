@@ -6,10 +6,10 @@ import math
 from dataclasses import replace as dc_replace
 
 import isaaclab.sim as sim_utils
+import isaaclab.terrains as terrain_gen
 from isaaclab.assets import ArticulationCfg, AssetBaseCfg
 from isaaclab.scene import InteractiveSceneCfg
 from isaaclab.sensors import ContactSensorCfg
-from isaaclab.terrains import TerrainImporterCfg
 from isaaclab.utils import configclass, replace
 from isaaclab_experimental import mdp2
 from isaaclab_experimental.envs import MDP2RLEnvCfg
@@ -73,11 +73,43 @@ illegal_contact_sensors = contact_forces.bodies(
 base_contact_sensors = contact_forces.bodies("pelvis", "torso_link")
 
 
+# Mild floor-tolerance terrain mix for real-robot Sim2Real:
+# 50% flat plane + 30% +-1.5 cm uniform roughness + 20% mild <=4 deg pyramid slope (ground z >= -0.015 m).
+DUET_TERRAINS_CFG = terrain_gen.TerrainGeneratorCfg(
+    curriculum=False,
+    size=(8.0, 8.0),
+    border_width=20.0,
+    num_rows=6,
+    num_cols=10,
+    horizontal_scale=0.1,
+    vertical_scale=0.005,
+    slope_threshold=0.75,
+    use_cache=False,
+    sub_terrains={
+        "flat": terrain_gen.MeshPlaneTerrainCfg(proportion=0.5),
+        "random_rough": terrain_gen.HfRandomUniformTerrainCfg(
+            proportion=0.3,
+            noise_range=(-0.015, 0.015),
+            noise_step=0.005,
+            border_width=0.25,
+            convert_to_heightfield=False,
+        ),
+        "mild_slope": terrain_gen.HfPyramidSlopedTerrainCfg(
+            proportion=0.2,
+            slope_range=(0.0, 0.07),
+            platform_width=2.0,
+            convert_to_heightfield=False,
+        ),
+    },
+)
+
+
 @configclass
 class X2DuetSceneCfg(InteractiveSceneCfg):
-    terrain = TerrainImporterCfg(
+    terrain = terrain_gen.TerrainImporterCfg(
         prim_path="/World/ground",
-        terrain_type="plane",
+        terrain_type="generator",
+        terrain_generator=DUET_TERRAINS_CFG,
         physics_material=GROUND_MATERIAL,
     )
     robot: ArticulationCfg = replace(X2_ULTRA_DUET_CFG, prim_path="{ENV_REGEX_NS}/Robot")
@@ -357,8 +389,12 @@ TASK = mdp2.TaskCfg(
     terminations={
         "time_out": mdp2.TimeLimit(episode_length_s=20.0),
         "base_height": mdp2.Termination(
-            core_mdp.root_height_below_minimum,
-            inputs={"root_link_pose_w": robot.root_link_pose_w},
+            duet_terms.base_height_below_minimum,
+            inputs={
+                "root": robot.root_link_pose_w,
+                "poses": robot.body_link_pose_w,
+                "feet": foot_bodies,
+            },
             params={"minimum_height": 0.25},
         ),
         "bad_orientation": mdp2.Termination(
