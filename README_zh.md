@@ -10,7 +10,7 @@
 | --- | --- | --- |
 | `walk` (`X2-Walk-v0`) | 平地全向行走、稳站与拉手跟走（**真机已测试**） | [`models/walk/policy.onnx`](models/walk/policy.onnx) |
 | `dreamwaq` (`X2-DreamWaQ-v0`) | 盲走复杂地形与上下楼梯（抗 0–40 ms 控制延迟，**真机已测试**） | [`models/dreamwaq/policy.onnx`](models/dreamwaq/policy.onnx) |
-| `duet` (`X2-Duet-v0`) | 上下半身解耦控制（13-DoF 下肢 RL + 17-DoF 外部上肢轨迹 + 站/走高度控制） | [`models/duet/policy.onnx`](models/duet/policy.onnx) |
+| `duet` (`X2-Duet-v0`) | 上下半身解耦控制（13-DoF 下肢 RL + 17-DoF 外部上肢轨迹 + 站/走高度控制，**真机已测试**） | [`models/duet/policy.onnx`](models/duet/policy.onnx) |
 
 ## 任务简介
 

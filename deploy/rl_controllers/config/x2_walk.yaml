@@ -202,7 +202,7 @@ rl_controllers:
       kd: [8.482441, 8.482441, 8.482441, 8.482441, 2.140045, 0.815180, 8.482441, 8.482441, 8.482441, 8.482441, 2.140045, 0.815180, 8.482441, 0.815180, 0.815180, 2.140045, 2.140045, 0.815180, 0.815180, 2.140045, 2.140045, 0.815180, 0.815180]
       action_scale: [0.202639, 0.202639, 0.202639, 0.202639, 0.240958, 0.421716, 0.202639, 0.202639, 0.202639, 0.202639, 0.240958, 0.421716, 0.202639, 0.843432, 0.843432, 0.240958, 0.240958, 0.421716, 0.421716, 0.240958, 0.240958, 0.421716, 0.421716]
 
-    # DUET (X2-Duet-v0, duet_x2_clean model_8000) decoupled 13-DoF RL + 17-DoF upper-body loco-manipulation policy
+    # DUET (X2-Duet-v0, duet_x2_clean model_9999) decoupled 13-DoF RL + 17-DoF upper-body loco-manipulation policy
     # Uses 85x5=425 term_major obs (0.80 s / 40-step gait clock, 30 real joints, 13 RL actions) + /duet_body_height & /duet_arm_extend.
     # policy_file is populated at launch from <X2Studio>/models/duet/policy.onnx unless overridden.
     DuetCfg:

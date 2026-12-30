@@ -10,7 +10,7 @@ Locomotion RL training workspace for **AgiBot X2 Ultra (31-DoF)** targeting **Is
 | --- | --- | --- |
 | `walk` (`X2-Walk-v0`) | Flat-ground omni-walk, stand & hand-guide (**real-robot tested**) | [`models/walk/policy.onnx`](models/walk/policy.onnx) |
 | `dreamwaq` (`X2-DreamWaQ-v0`) | Blind rough-terrain & stair locomotion (0–40 ms latency robust, **real-robot tested**) | [`models/dreamwaq/policy.onnx`](models/dreamwaq/policy.onnx) |
-| `duet` (`X2-Duet-v0`) | Decoupled 13-DoF RL lower body + 17-DoF external upper body & height control | [`models/duet/policy.onnx`](models/duet/policy.onnx) |
+| `duet` (`X2-Duet-v0`) | Decoupled 13-DoF RL lower body + 17-DoF external upper body & height control (**real-robot tested**) | [`models/duet/policy.onnx`](models/duet/policy.onnx) |
 
 ## Task Overview
 
