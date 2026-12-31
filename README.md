@@ -75,6 +75,18 @@ For ROS 2 Sim2Sim / real-robot test deployment (run in a **separate shell** with
 
 ![X2Studio Deployment Architecture](docs/deploy_architecture.png)
 
+### Onboard Untethered Deployment (`deploy/onboard/`)
+
+Run X2Studio directly on the robot's onboard **Jetson Orin NX (PC2, `10.0.1.41`, `aarch64`)** and control all three policies (`Walk` / `DreamWaQ` / `DUET`) untethered with the robot's stock **PS5 DualSense** Bluetooth controller — no external laptop required:
+
+- **Zero-dependency PC1 bridge**: `deploy/onboard/pc1_js_forwarder.py` reads the stock paired DualSense (`/dev/input/js0` on PC1 `10.0.1.40`) and streams UDP `:19855` to PC2 without altering factory Bluetooth pairing.
+- **Single-node PS5 teleop + full safety parity**: `deploy/onboard/ps5_teleop.py` handles UDP reception, `/joy` publication, `1.0 → 0.0` mode pulses, `L1` Deadman (with mandatory release-to-rearm), `0.5 s` watchdog, and `Create` / `L1+R1+Create` E-STOP, alongside C++ `60°` tilt protection.
+- **Pre-launch safety gate & 500 Hz RT control**: `deploy/onboard/start_onboard.sh` verifies `/aima/hal/joint/leg/command` has zero active publishers (preventing conflicts with stock `mc`), stops unused PC2 perception apps (`slam`, `perception`, `pnc`, `hal_camera`), filters FastDDS RTPS log spam, disables 500 Hz debug telemetry, and launches `ros2_control_node` under `SCHED_FIFO chrt -f 50` (verified **500.3 Hz, max dt 2.08 ms** onboard).
+
+See [deploy/onboard/README.md](deploy/onboard/README.md) for the one-time PC2 build (including Fast CDR v2 overlay), launch commands, and PS5 button map.
+
+![X2Studio Onboard Deployment Architecture](docs/onboard_deploy_architecture.png)
+
 ## References
 
 ### Repositories

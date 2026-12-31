@@ -63,8 +63,8 @@ bool RLControllerBase::loadStandCfg() {
   standKp_ = auto_declare<std::vector<double>>("StandCfg.kp", defaultStandKp31());
   standKd_ = auto_declare<std::vector<double>>("StandCfg.kd", defaultStandKd31());
   const double interp_sec = std::max(0.2, auto_declare<double>("StandCfg.interp_duration_s", 2.0));
-  const int update_rate = std::max(50, static_cast<int>(auto_declare<int>("StandCfg.update_rate", 500)));
-  interpStep_ = 1.0 / (interp_sec * static_cast<double>(update_rate));
+  targetRateHz_ = std::max(1, static_cast<int>(auto_declare<int>("StandCfg.update_rate", 500)));
+  interpStep_ = 1.0 / (interp_sec * std::max(50, targetRateHz_));
 
   const size_t n = joint_names_.size();
   if (standTargetPos_.size() != n || standKp_.size() != n || standKd_.size() != n) {
@@ -154,16 +154,19 @@ controller_interface::CallbackReturn RLControllerBase::on_init() {
   switchTime_ = steadyClock_.now();
   interpStartPos_.assign(joint_names_.size(), 0.0);
 
-  // Telemetry publishers
-  realJointPosPublisher_ = get_node()->create_publisher<std_msgs::msg::Float64MultiArray>("data_analysis/real_joint_pos", 1);
-  realJointVelPublisher_ = get_node()->create_publisher<std_msgs::msg::Float64MultiArray>("data_analysis/real_joint_vel", 1);
-  realJointTorquePublisher_ = get_node()->create_publisher<std_msgs::msg::Float64MultiArray>("data_analysis/real_joint_torque", 1);
-  rlPlannedJointPosPublisher_ = get_node()->create_publisher<std_msgs::msg::Float64MultiArray>("data_analysis/rl_planned_joint_pos", 1);
-  rlPlannedJointVelPublisher_ = get_node()->create_publisher<std_msgs::msg::Float64MultiArray>("data_analysis/rl_planned_joint_vel", 1);
-  rlPlannedTorquePublisher_ = get_node()->create_publisher<std_msgs::msg::Float64MultiArray>("data_analysis/rl_planned_joint_torque", 1);
-  realImuAngularVelPublisher_ = get_node()->create_publisher<std_msgs::msg::Float64MultiArray>("data_analysis/imu_angular_vel", 1);
-  realImuLinearAccPublisher_ = get_node()->create_publisher<std_msgs::msg::Float64MultiArray>("data_analysis/imu_linear_acc", 1);
-  realImuEulerXyzPublisher_ = get_node()->create_publisher<std_msgs::msg::Float64MultiArray>("data_analysis/imu_euler_xyz", 1);
+  // Optional 500 Hz debug telemetry (disable onboard via enable_debug_telemetry:=false)
+  enableDebugTelemetry_ = auto_declare<bool>("enable_debug_telemetry", true);
+  if (enableDebugTelemetry_) {
+    realJointPosPublisher_ = get_node()->create_publisher<std_msgs::msg::Float64MultiArray>("data_analysis/real_joint_pos", 1);
+    realJointVelPublisher_ = get_node()->create_publisher<std_msgs::msg::Float64MultiArray>("data_analysis/real_joint_vel", 1);
+    realJointTorquePublisher_ = get_node()->create_publisher<std_msgs::msg::Float64MultiArray>("data_analysis/real_joint_torque", 1);
+    rlPlannedJointPosPublisher_ = get_node()->create_publisher<std_msgs::msg::Float64MultiArray>("data_analysis/rl_planned_joint_pos", 1);
+    rlPlannedJointVelPublisher_ = get_node()->create_publisher<std_msgs::msg::Float64MultiArray>("data_analysis/rl_planned_joint_vel", 1);
+    rlPlannedTorquePublisher_ = get_node()->create_publisher<std_msgs::msg::Float64MultiArray>("data_analysis/rl_planned_joint_torque", 1);
+    realImuAngularVelPublisher_ = get_node()->create_publisher<std_msgs::msg::Float64MultiArray>("data_analysis/imu_angular_vel", 1);
+    realImuLinearAccPublisher_ = get_node()->create_publisher<std_msgs::msg::Float64MultiArray>("data_analysis/imu_linear_acc", 1);
+    realImuEulerXyzPublisher_ = get_node()->create_publisher<std_msgs::msg::Float64MultiArray>("data_analysis/imu_euler_xyz", 1);
+  }
   simResetPublisher_ = get_node()->create_publisher<std_msgs::msg::Empty>("/aima/sim/reset", 1);
 
   // Subscriptions
@@ -314,6 +317,10 @@ void RLControllerBase::starting() {
   switchTime_ = steadyClock_.now();
   tiltProtectionArmed_ = false;
   tiltExceedCount_ = 0;
+  rtPrevStepNs_ = 0;
+  rtMaxDtNs_ = 0;
+  rtStepCount_ = 0;
+  rtInitialLogged_ = false;
   joy_deadman_pressed_.store(false);
   zeroVelocityCommand();
 }
@@ -430,6 +437,30 @@ void RLControllerBase::processPendingModeRequests(const rclcpp::Time& time) {
 }
 
 controller_interface::return_type RLControllerBase::update(const rclcpp::Time& time, const rclcpp::Duration& period) {
+  const int64_t step_ns = steadyClock_.now().nanoseconds();
+  if (rtPrevStepNs_ == 0) {
+    rtWindowStartNs_ = step_ns;
+  } else {
+    rtMaxDtNs_ = std::max(rtMaxDtNs_, step_ns - rtPrevStepNs_);
+    ++rtStepCount_;
+  }
+  rtPrevStepNs_ = step_ns;
+  const int64_t win_ns = step_ns - rtWindowStartNs_;
+  if (win_ns >= 5000000000LL) {
+    const double hz = static_cast<double>(rtStepCount_) * 1.0e9 / static_cast<double>(win_ns);
+    const double max_ms = static_cast<double>(rtMaxDtNs_) * 1.0e-6;
+    if (!rtInitialLogged_) {
+      RCLCPP_INFO(get_node()->get_logger(), "[RT] Control loop: %.1f Hz (max dt=%.2f ms, telemetry=%s)",
+                  hz, max_ms, enableDebugTelemetry_ ? "ON" : "OFF");
+      rtInitialLogged_ = true;
+    } else if (hz < 0.9 * targetRateHz_ || max_ms > 4000.0 / targetRateHz_) {
+      RCLCPP_WARN(get_node()->get_logger(), "[RT] Loop underrun/jitter: %.1f Hz (max dt=%.2f ms)", hz, max_ms);
+    }
+    rtWindowStartNs_ = step_ns;
+    rtMaxDtNs_ = 0;
+    rtStepCount_ = 0;
+  }
+
   const size_t imu_offset = joint_names_.size() * state_interface_types_.size();
   imuData_.orientation.x = state_interfaces_[imu_offset + 0].get_value();
   imuData_.orientation.y = state_interfaces_[imu_offset + 1].get_value();
@@ -581,17 +612,10 @@ bool RLControllerBase::checkTiltProtection() {
 
 void RLControllerBase::updateStateEstimation(const rclcpp::Time& /*time*/, const rclcpp::Duration& /*period*/) {
   const size_t n = hybridJointHandles_.size();
-  vector_t jointPos(n), jointVel(n), jointTor(n), posDes(n), velDes(n), outputTorque(n);
-
+  vector_t jointPos(n), jointVel(n);
   for (size_t i = 0; i < n; ++i) {
     jointPos(i) = hybridJointHandles_[i]->getPosCurr();
     jointVel(i) = hybridJointHandles_[i]->getVelCurr();
-    jointTor(i) = hybridJointHandles_[i]->getTauCurr();
-    posDes(i) = hybridJointHandles_[i]->getPosDes();
-    velDes(i) = hybridJointHandles_[i]->getVelDes();
-    outputTorque(i) = hybridJointHandles_[i]->getFeedforward() +
-                      hybridJointHandles_[i]->getKp() * (posDes(i) - jointPos(i)) +
-                      hybridJointHandles_[i]->getKd() * (velDes(i) - jointVel(i));
   }
 
   quaternion_t quat;
@@ -601,7 +625,6 @@ void RLControllerBase::updateStateEstimation(const rclcpp::Time& /*time*/, const
   quat.w() = imuData_.orientation.w;
 
   vector3_t angularVel(imuData_.angular_velocity.x, imuData_.angular_velocity.y, imuData_.angular_velocity.z);
-  vector3_t linearAccel(imuData_.linear_acceleration.x, imuData_.linear_acceleration.y, imuData_.linear_acceleration.z);
 
   propri_.jointPos = jointPos;
   propri_.jointVel = jointVel;
@@ -613,6 +636,20 @@ void RLControllerBase::updateStateEstimation(const rclcpp::Time& /*time*/, const
   propri_.projectedGravity = getRotationMatrixFromZyxEulerAngles(zyx).inverse() * gravityVector;
   propri_.baseEulerXyz = quatToXyz(quat);
 
+  if (!enableDebugTelemetry_) {
+    return;
+  }
+
+  vector_t jointTor(n), posDes(n), velDes(n), outputTorque(n);
+  for (size_t i = 0; i < n; ++i) {
+    jointTor(i) = hybridJointHandles_[i]->getTauCurr();
+    posDes(i) = hybridJointHandles_[i]->getPosDes();
+    velDes(i) = hybridJointHandles_[i]->getVelDes();
+    outputTorque(i) = hybridJointHandles_[i]->getFeedforward() +
+                      hybridJointHandles_[i]->getKp() * (posDes(i) - jointPos(i)) +
+                      hybridJointHandles_[i]->getKd() * (velDes(i) - jointVel(i));
+  }
+  vector3_t linearAccel(imuData_.linear_acceleration.x, imuData_.linear_acceleration.y, imuData_.linear_acceleration.z);
   vector_t imuEulerXyz(3);
   imuEulerXyz << propri_.baseEulerXyz(0), propri_.baseEulerXyz(1), propri_.baseEulerXyz(2);
 

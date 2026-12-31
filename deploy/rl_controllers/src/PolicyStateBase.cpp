@@ -230,6 +230,9 @@ bool PolicyStateBase::loadModel(const rclcpp_lifecycle::LifecycleNode::SharedPtr
     session_.reset();
     Ort::SessionOptions session_opts;
     session_opts.SetIntraOpNumThreads(1);
+    session_opts.SetInterOpNumThreads(1);
+    session_opts.SetExecutionMode(ExecutionMode::ORT_SEQUENTIAL);
+    session_opts.AddConfigEntry("session.intra_op.allow_spinning", "0");
     session_opts.SetGraphOptimizationLevel(GraphOptimizationLevel::ORT_ENABLE_ALL);
     session_ = std::make_unique<Ort::Session>(sharedOrtEnv(), resolved_path.c_str(), session_opts);
 
@@ -274,6 +277,16 @@ bool PolicyStateBase::loadModel(const rclcpp_lifecycle::LifecycleNode::SharedPtr
     input_names_.push_back(input_name_storage_.back().get());
     output_name_storage_.push_back(session_->GetOutputNameAllocated(0, allocator));
     output_names_.push_back(output_name_storage_.back().get());
+
+    // Warm up ORT arena & ARM NEON kernels at load time to avoid first-step latency spike.
+    {
+      std::vector<float> dummy_in(static_cast<std::size_t>(inputSize()), 0.0F);
+      const std::array<int64_t, 2> shape{1, static_cast<int64_t>(inputSize())};
+      Ort::Value dummy_tensor = Ort::Value::CreateTensor<float>(
+          memory_info_, dummy_in.data(), dummy_in.size(), shape.data(), shape.size());
+      Ort::RunOptions run_opts;
+      (void)session_->Run(run_opts, input_names_.data(), &dummy_tensor, 1, output_names_.data(), 1);
+    }
 
     model_loaded_ = true;
     RCLCPP_INFO_STREAM(logger_,

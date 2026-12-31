@@ -356,6 +356,9 @@ bool DuetState::loadDuetModel() {
     duet_session_.reset();
     Ort::SessionOptions opts;
     opts.SetIntraOpNumThreads(1);
+    opts.SetInterOpNumThreads(1);
+    opts.SetExecutionMode(ExecutionMode::ORT_SEQUENTIAL);
+    opts.AddConfigEntry("session.intra_op.allow_spinning", "0");
     opts.SetGraphOptimizationLevel(GraphOptimizationLevel::ORT_ENABLE_ALL);
     duet_session_ = std::make_unique<Ort::Session>(sharedDuetOrtEnv(), resolved_path.c_str(), opts);
 
@@ -392,6 +395,16 @@ bool DuetState::loadDuetModel() {
     duet_input_names_.push_back(duet_input_name_storage_.back().get());
     duet_output_name_storage_.push_back(duet_session_->GetOutputNameAllocated(0, allocator));
     duet_output_names_.push_back(duet_output_name_storage_.back().get());
+
+    // Warm up ORT arena & ARM NEON kernels at load time to avoid first-step latency spike.
+    {
+      std::vector<float> dummy_in(static_cast<std::size_t>(kInputSize), 0.0F);
+      const std::array<int64_t, 2> shape{1, static_cast<int64_t>(kInputSize)};
+      Ort::Value dummy_tensor = Ort::Value::CreateTensor<float>(
+          duet_memory_info_, dummy_in.data(), dummy_in.size(), shape.data(), shape.size());
+      Ort::RunOptions run_opts;
+      (void)duet_session_->Run(run_opts, duet_input_names_.data(), &dummy_tensor, 1, duet_output_names_.data(), 1);
+    }
 
     duet_model_loaded_ = true;
     RCLCPP_INFO_STREAM(duet_logger_, "[DUET] Loaded ONNX policy: " << resolved_path

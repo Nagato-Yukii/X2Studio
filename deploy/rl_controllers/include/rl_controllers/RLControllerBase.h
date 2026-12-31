@@ -134,7 +134,14 @@ class RLControllerBase : public controller_interface::ControllerInterface {
   bool tiltProtectionArmed_{false};
   int tiltExceedCount_{0};
 
-  // Telemetry publishers
+  // Telemetry publishers (optional; disabled onboard to save 4500 DDS msg/s)
+  bool enableDebugTelemetry_{true};
+  int targetRateHz_{500};
+  int64_t rtWindowStartNs_{0};
+  int64_t rtPrevStepNs_{0};
+  int64_t rtMaxDtNs_{0};
+  int rtStepCount_{0};
+  bool rtInitialLogged_{false};
   rclcpp::Publisher<std_msgs::msg::Float64MultiArray>::SharedPtr realJointPosPublisher_;
   rclcpp::Publisher<std_msgs::msg::Float64MultiArray>::SharedPtr realJointVelPublisher_;
   rclcpp::Publisher<std_msgs::msg::Float64MultiArray>::SharedPtr realJointTorquePublisher_;

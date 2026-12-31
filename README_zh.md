@@ -75,6 +75,18 @@ ROS 2 仿真（Sim2Sim）与真机测试部署请见 [`deploy/README.md`](deploy
 
 ![X2Studio 部署架构](docs/deploy_architecture.png)
 
+### 机载脱机部署（`deploy/onboard/`）
+
+支持将 X2Studio 控制器直接部署在机器人机载 **Jetson Orin NX（PC2，`10.0.1.41`，`aarch64`）** 上，拔掉网线即可用机器人原配 **PS5 DualSense** 蓝牙手柄热切换控制全部三套策略（`Walk` / `DreamWaQ` / `DUET`）：
+
+- **PC1 零依赖转发**：`deploy/onboard/pc1_js_forwarder.py` 直接读取原厂已配对的 PC1（`10.0.1.40`）`/dev/input/js0` 并通过机内 UDP `:19855` 转发至 PC2，不改动原厂蓝牙配对。
+- **单节点 PS5 遥操作与完整安全防护**：`deploy/onboard/ps5_teleop.py` 集成 UDP 接收、`/joy` 发布、`1.0 → 0.0` 模式脉冲解锁、`L1` Deadman（启动/超时/急停后强制松手重武装）、`0.5 s` 看门狗与 `Create` / `L1+R1+Create` 紧急阻尼，与 C++ 侧 `60°` 倾角阻尼保护完全一致。
+- **启动前安全门禁与 500 Hz 实时控制**：`deploy/onboard/start_onboard.sh` 自动检查 `/aima/hal/joint/leg/command` 发布者为 0（防止原厂 `mc` 未停或复活抢控制权）、关闭 PC2 上无用的感知进程（`slam`/`perception`/`pnc`/`hal_camera`）、过滤 FastDDS 刷屏日志、关闭 500 Hz 调试遥测，并以 `SCHED_FIFO chrt -f 50` 启动 `ros2_control_node`（机载实测 **500.3 Hz，max dt 2.08 ms**）。
+
+详细 PC2 首次编译步骤（含 Fast CDR v2 消息覆盖层）、一键启动与 PS5 按键表见 [deploy/onboard/README.md](deploy/onboard/README.md)。
+
+![X2Studio 机载部署架构](docs/onboard_deploy_architecture.png)
+
 ## 参考
 
 ### 开源仓库

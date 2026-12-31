@@ -91,3 +91,9 @@ Hardware notes:
    python3 ./deploy/scripts/joy_interface.py
    ```
 3. Before exiting on the ground, always return to **`STAND`** (`Position Control`) -> hoist off ground -> **`DEFAULT`** (`Start / Stop Control`) -> restore onboard `mc`.
+
+## Onboard deployment with a PS5 DualSense
+
+Follow the [onboard build, safety checks, button map and stock control handoff](onboard/README.md) before launching. PC1 runs `deploy/onboard/pc1_js_forwarder.py` and the EtherCAT HAL. PC2 runs `deploy/onboard/ps5_teleop.py` and the controller via `./deploy/onboard/start_onboard.sh`.
+
+Stop stock `mc` on PC1 and confirm **zero publishers** on `/aima/hal/joint/leg/command` before starting X2Studio. Keep the robot supported during handoff.
